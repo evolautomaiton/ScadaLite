@@ -1,0 +1,43 @@
+{
+  "name": "Demo impianto",
+  "version": 1,
+  "canvas": { "width": 960, "height": 560, "background": "#1e2329", "grid": 10 },
+  "pages": [
+    {
+      "id": "motore",
+      "title": "Motore",
+      "widgets": [
+        { "id": "btn_start", "type": "button", "tag": "Motor_Start", "x": 40, "y": 40, "width": 160, "height": 50,
+          "label": "Marcia / Arresto", "props": { "mode": "toggle", "on_color": "#27ae60" } },
+        { "id": "led_running", "type": "led", "tag": "Motor_Running", "x": 230, "y": 45, "width": 200, "height": 40,
+          "label": "Motore in marcia", "props": { "on_color": "#2ecc40", "off_color": "#e74c3c" } },
+        { "id": "led_alarm", "type": "led", "tag": "Alarm_Active", "x": 460, "y": 45, "width": 200, "height": 40,
+          "label": "Allarme", "props": { "on_color": "#e74c3c", "off_color": "#3b4450" } },
+        { "id": "btn_reset", "type": "button", "tag": "Reset_Alarm", "x": 690, "y": 40, "width": 160, "height": 50,
+          "label": "Reset allarmi", "props": { "mode": "pulse", "pulse_ms": 500 } },
+        { "id": "in_setpoint", "type": "numeric_input", "tag": "Speed_Setpoint", "x": 40, "y": 130, "width": 220, "height": 56,
+          "label": "Setpoint velocità", "props": { "min": 0, "max": 3000, "decimals": 0 } },
+        { "id": "disp_speed", "type": "numeric_display", "tag": "Speed_Actual", "x": 290, "y": 130, "width": 220, "height": 56,
+          "label": "Velocità attuale", "props": { "decimals": 0 } },
+        { "id": "bar_speed", "type": "bar_gauge", "tag": "Speed_Actual", "x": 40, "y": 220, "width": 810, "height": 50,
+          "label": "Velocità", "props": { "min": 0, "max": 3000, "orientation": "horizontal", "decimals": 0 } }
+      ]
+    },
+    {
+      "id": "serbatoio",
+      "title": "Serbatoio",
+      "widgets": [
+        { "id": "bar_level", "type": "bar_gauge", "tag": "Tank_Level", "x": 40, "y": 40, "width": 90, "height": 300,
+          "label": "Livello", "props": { "min": 0, "max": 100, "orientation": "vertical", "color": "#1abc9c" } },
+        { "id": "disp_level", "type": "numeric_display", "tag": "Tank_Level", "x": 160, "y": 40, "width": 200, "height": 56,
+          "label": "Livello serbatoio", "props": { "decimals": 1 } },
+        { "id": "disp_temp", "type": "numeric_display", "tag": "Temperature", "x": 160, "y": 120, "width": 200, "height": 56,
+          "label": "Temperatura olio", "props": { "decimals": 1, "color": "#f5b041" } },
+        { "id": "disp_count", "type": "numeric_display", "tag": "Batch_Count", "x": 160, "y": 200, "width": 200, "height": 56,
+          "label": "Pezzi prodotti", "props": { "decimals": 0 } },
+        { "id": "in_recipe", "type": "numeric_input", "tag": "Recipe_Number", "x": 160, "y": 280, "width": 200, "height": 56,
+          "label": "Ricetta", "props": { "min": 1, "max": 20 } }
+      ]
+    }
+  ]
+}

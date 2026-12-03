@@ -1,0 +1,238 @@
+"""Classe base dei widget HMI e registro dei tipi.
+
+Per aggiungere un widget: sottoclasse di `HmiWidget` con `type_name` univoco, decorata con
+`@register_widget`, implementando `build()` (costruzione) e `on_value()` (aggiornamento).
+Binding al tag, indicazione di qualità e spostamento/ridimensionamento in modalità modifica
+sono gestiti qui.
+"""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar, TypeVar
+
+from PySide6.QtCore import QLocale, QPoint, QRect, Qt, Signal
+from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QPen, QResizeEvent
+from PySide6.QtWidgets import QLabel, QWidget
+
+from scada_core.models import TagDefinition, TagValue
+from scada_core.registry import TagRegistry
+
+from ..project import WidgetSpec
+from ..tag_bus import TagBus
+
+TEXT_COLOR = "#e6e6e6"
+MUTED_COLOR = "#8a949e"
+STALE_COLOR = "#6c757d"
+ERROR_COLOR = "#e74c3c"
+
+WIDGET_TYPES: dict[str, type["HmiWidget"]] = {}
+W = TypeVar("W", bound="type[HmiWidget]")
+
+
+def register_widget(cls: W) -> W:
+    if not cls.type_name:
+        raise ValueError(f"{cls.__name__}: type_name mancante")
+    WIDGET_TYPES[cls.type_name] = cls
+    return cls
+
+
+def create_widget(spec: WidgetSpec, bus: TagBus, registry: TagRegistry, parent: QWidget | None = None) -> "HmiWidget":
+    cls = WIDGET_TYPES.get(spec.type, UnknownWidget)
+    tag = registry.get(spec.tag) if spec.tag and spec.tag in registry else None
+    return cls(spec, bus, tag, parent)
+
+
+def format_number(value: Any, decimals: int) -> str:
+    if isinstance(value, bool):
+        value = int(value)
+    if not isinstance(value, (int, float)):
+        return "—" if value is None else str(value)
+    return QLocale().toString(float(value), "f", max(0, decimals))  # separatore decimale della lingua di sistema
+
+
+class HmiWidget(QWidget):
+    type_name: ClassVar[str] = ""
+    geometry_edited = Signal(object)
+
+    def __init__(self, spec: WidgetSpec, bus: TagBus, tag: TagDefinition | None, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.spec = spec
+        self.bus = bus
+        self.tag = tag
+        self.value: TagValue | None = None
+        self.edit_mode = False
+        self.setObjectName(spec.id)
+        self.setGeometry(spec.x, spec.y, spec.width, spec.height)
+        self.build()
+
+        self._badge = QLabel("!", self)
+        self._badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._badge.setStyleSheet(
+            "background:#f39c12; color:#1e1e1e; border-radius:7px; font-weight:bold; font-size:10px;"
+        )
+        self._badge.resize(14, 14)
+        self._overlay = _EditOverlay(self)
+        self._overlay.hide()
+
+        if spec.tag and tag is not None:
+            bus.subscribe(spec.tag, self._on_tag_value)
+        self._refresh_quality()
+
+    # ---- da implementare nelle sottoclassi --------------------------------
+    def build(self) -> None:
+        """Crea i figli del widget."""
+
+    def on_value(self, value: TagValue) -> None:
+        """Aggiorna la visualizzazione con un nuovo valore."""
+
+    # ---- utilità per le sottoclassi ---------------------------------------
+    def prop(self, key: str, default: Any = None) -> Any:
+        return self.spec.props.get(key, default)
+
+    @property
+    def caption(self) -> str:
+        return self.spec.label or (self.spec.tag or "")
+
+    @property
+    def unit(self) -> str:
+        """Unità: da `props.unit`, altrimenti dalla colonna `unit` della tabella tag."""
+        unit = self.prop("unit")
+        if unit is None and self.tag is not None:
+            unit = self.tag.extra.get("unit", "")
+        return str(unit or "")
+
+    @property
+    def is_stale(self) -> bool:
+        return self.value is None or not self.value.is_good
+
+    @property
+    def can_write(self) -> bool:
+        return self.tag is not None and self.tag.writable and not self.edit_mode
+
+    def write(self, value: Any) -> None:
+        if self.can_write and self.spec.tag:
+            self.bus.write(self.spec.tag, value)
+
+    # ---- binding e qualità ------------------------------------------------
+    def _on_tag_value(self, value: TagValue) -> None:
+        self.value = value
+        self.on_value(value)
+        self._refresh_quality()
+        self.update()
+
+    def _refresh_quality(self) -> None:
+        if self.spec.tag and self.tag is None:
+            problem = f"tag {self.spec.tag!r} non presente nella tabella tag"
+        elif self.spec.tag and self.value is None:
+            problem = "in attesa del primo valore"
+        elif self.value is not None and not self.value.is_good:
+            problem = f"qualità {self.value.quality.value}" + (f": {self.value.status}" if self.value.status else "")
+        else:
+            problem = ""
+        self._badge.setVisible(bool(problem))
+        self._badge.setToolTip(problem)
+        self._badge.raise_()
+        tooltip = self.tag.description if self.tag else ""
+        self.setToolTip("\n".join(t for t in (f"{self.spec.tag}" if self.spec.tag else "", tooltip, problem) if t))
+
+    def detach(self) -> None:
+        if self.spec.tag and self.tag is not None:
+            self.bus.unsubscribe(self.spec.tag, self._on_tag_value)
+
+    # ---- modalità modifica ------------------------------------------------
+    def set_edit_mode(self, enabled: bool, grid: int = 10) -> None:
+        self.edit_mode = enabled
+        self._overlay.grid = max(1, grid)
+        self._overlay.setVisible(enabled)
+        self._overlay.raise_()
+        self._badge.raise_()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._overlay.setGeometry(self.rect())
+        self._badge.move(self.width() - self._badge.width() - 1, 1)
+
+    def commit_geometry(self) -> None:
+        geo = self.geometry()
+        self.spec.x, self.spec.y, self.spec.width, self.spec.height = geo.x(), geo.y(), geo.width(), geo.height()
+        self.geometry_edited.emit(self)
+
+
+class _EditOverlay(QWidget):
+    """Strato trasparente sopra il widget in modalità modifica: trascina per spostare,
+    angolo in basso a destra per ridimensionare, con aggancio alla griglia."""
+
+    HANDLE = 12
+    MIN_SIZE = 20
+
+    def __init__(self, owner: HmiWidget) -> None:
+        super().__init__(owner)
+        self.owner = owner
+        self.grid = 10
+        self._press: QPoint | None = None
+        self._start = QRect()
+        self._resizing = False
+        self.setCursor(Qt.CursorShape.SizeAllCursor)
+        self.setMouseTracking(True)
+
+    def _snap(self, v: int) -> int:
+        return int(round(v / self.grid) * self.grid)
+
+    def _in_handle(self, pos: QPoint) -> bool:
+        return pos.x() >= self.width() - self.HANDLE and pos.y() >= self.height() - self.HANDLE
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press = event.globalPosition().toPoint()
+            self._start = self.owner.geometry()
+            self._resizing = self._in_handle(event.position().toPoint())
+            self.owner.raise_()
+        event.accept()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._press is None:
+            self.setCursor(
+                Qt.CursorShape.SizeFDiagCursor if self._in_handle(event.position().toPoint()) else Qt.CursorShape.SizeAllCursor
+            )
+            return
+        delta = event.globalPosition().toPoint() - self._press
+        parent = self.owner.parentWidget()
+        max_w = parent.width() if parent else 10_000
+        max_h = parent.height() if parent else 10_000
+        if self._resizing:
+            w = max(self.MIN_SIZE, self._snap(self._start.width() + delta.x()))
+            h = max(self.MIN_SIZE, self._snap(self._start.height() + delta.y()))
+            self.owner.resize(min(w, max_w - self._start.x()), min(h, max_h - self._start.y()))
+        else:
+            x = min(max(0, self._snap(self._start.x() + delta.x())), max(0, max_w - self._start.width()))
+            y = min(max(0, self._snap(self._start.y() + delta.y())), max(0, max_h - self._start.height()))
+            self.owner.move(x, y)
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._press is not None and self.owner.geometry() != self._start:
+            self.owner.commit_geometry()
+        self._press = None
+        event.accept()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(52, 152, 219, 40))
+        pen = QPen(QColor("#3498db"), 1, Qt.PenStyle.DashLine)
+        painter.setPen(pen)
+        painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        painter.fillRect(self.width() - self.HANDLE, self.height() - self.HANDLE, self.HANDLE, self.HANDLE, QColor("#3498db"))
+        painter.setPen(QColor("#ffffff"))
+        painter.drawText(self.rect().adjusted(3, 2, 0, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, self.owner.spec.id)
+
+
+class UnknownWidget(HmiWidget):
+    """Segnaposto per tipi non registrati: il progetto si apre comunque."""
+
+    type_name = "__unknown__"
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setPen(QPen(QColor(ERROR_COLOR), 1, Qt.PenStyle.DashLine))
+        painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, f"tipo '{self.spec.type}'\nsconosciuto")

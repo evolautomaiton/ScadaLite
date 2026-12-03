@@ -1,0 +1,78 @@
+"""Pulsante che scrive un bit su un tag writable.
+
+props:
+  mode:     momentary | toggle | pulse | set   (default: momentary)
+            momentary = True alla pressione, False al rilascio
+            toggle    = inverte il valore attuale del tag
+            pulse     = True, poi False dopo pulse_ms
+            set       = scrive sempre `value`
+  pulse_ms: durata dell'impulso (default 500)
+  value:    valore scritto in modalità set (default true)
+  confirm:  testo di conferma prima della scrittura (es. "Avviare il motore?")
+  on_color: colore del pulsante quando il tag vale True (default #2e86de)
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QMessageBox, QPushButton, QSizePolicy, QVBoxLayout
+
+from scada_core.models import TagValue
+
+from .base import HmiWidget, register_widget
+
+MODES = ("momentary", "toggle", "pulse", "set")
+
+
+@register_widget
+class ButtonWidget(HmiWidget):
+    type_name = "button"
+
+    def build(self) -> None:
+        self.mode = str(self.prop("mode", "momentary")).lower()
+        if self.mode not in MODES:
+            self.mode = "momentary"
+        self.button = QPushButton(self.caption, self)
+        self.button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.button)
+        if self.mode == "momentary":
+            self.button.pressed.connect(lambda: self.write(True))
+            self.button.released.connect(lambda: self.write(False))
+        else:
+            self.button.clicked.connect(self._on_click)
+        if self.tag is not None and not self.tag.writable:
+            self.button.setEnabled(False)
+        self._apply_style(False)
+
+    def _on_click(self) -> None:
+        if not self.can_write or not self._confirmed():
+            return
+        if self.mode == "toggle":
+            current = bool(self.value.value) if self.value is not None and self.value.is_good else False
+            self.write(not current)
+        elif self.mode == "pulse":
+            self.write(True)
+            QTimer.singleShot(int(self.prop("pulse_ms", 500)), lambda: self.write(False))
+        else:
+            self.write(self.prop("value", True))
+
+    def _confirmed(self) -> bool:
+        message = self.prop("confirm")
+        if not message:
+            return True
+        answer = QMessageBox.question(self, "Conferma comando", str(message))
+        return answer == QMessageBox.StandardButton.Yes
+
+    def on_value(self, value: TagValue) -> None:
+        self._apply_style(bool(value.value) and value.is_good)
+
+    def _apply_style(self, active: bool) -> None:
+        background = self.prop("on_color", "#2e86de") if active else "#3b4450"
+        self.button.setStyleSheet(
+            f"QPushButton {{ background:{background}; color:#ffffff; border:1px solid #56606b;"
+            f" border-radius:4px; font-weight:bold; }}"
+            "QPushButton:pressed { background:#1b4f72; }"
+            "QPushButton:disabled { background:#2b3138; color:#6c757d; }"
+        )

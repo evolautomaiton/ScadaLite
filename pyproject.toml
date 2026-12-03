@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scada-lite"
+version = "0.1.0"
+description = "Framework SCADA leggero: daemon OPC UA, logger su MariaDB, HMI configurabile PySide6"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "asyncua>=2.0",
+    "aiomysql>=0.2",
+    "pandas>=2.0",
+    "openpyxl>=3.1",
+    "PyYAML>=6.0",
+    "loguru>=0.7",
+]
+
+[project.optional-dependencies]
+hmi = ["PySide6>=6.5"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "PySide6>=6.5"]
+
+[project.scripts]
+scada-daemon = "plc_daemon.__main__:main"
+scada-logger = "tag_logger.__main__:main"
+scada-opcua-sim = "plc_daemon.simulator:main"
+
+[project.gui-scripts]
+scada-hmi = "hmi.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+tag_logger = ["*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["mariadb: test d'integrazione che richiede un MariaDB reale (SCADA_TEST_MARIADB)"]

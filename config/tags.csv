@@ -1,0 +1,11 @@
+name,node_id,data_type,writable,description,unit
+Motor_Start,"ns=3;s=""DB_HMI"".""Motor_Start""",Bool,true,Comando marcia motore,
+Motor_Running,"ns=3;s=""DB_HMI"".""Motor_Running""",Bool,false,Retroazione motore in marcia,
+Reset_Alarm,"ns=3;s=""DB_HMI"".""Reset_Alarm""",Bool,true,Reset allarmi (impulso),
+Alarm_Active,"ns=3;s=""DB_HMI"".""Alarm_Active""",Bool,false,Allarme generale attivo,
+Speed_Setpoint,"ns=3;s=""DB_HMI"".""Speed_Setpoint""",Real,true,Setpoint velocità,rpm
+Speed_Actual,"ns=3;s=""DB_HMI"".""Speed_Actual""",Real,false,Velocità attuale,rpm
+Tank_Level,"ns=3;s=""DB_HMI"".""Tank_Level""",Real,false,Livello serbatoio,%
+Temperature,"ns=3;s=""DB_HMI"".""Temperature""",Real,false,Temperatura olio,°C
+Batch_Count,"ns=3;s=""DB_HMI"".""Batch_Count""",DInt,false,Pezzi prodotti,pz
+Recipe_Number,"ns=3;s=""DB_HMI"".""Recipe_Number""",Int,true,Numero ricetta attiva,
