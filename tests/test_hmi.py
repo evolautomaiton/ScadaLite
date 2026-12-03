@@ -228,3 +228,119 @@ def test_bridge_end_to_end_with_mock(qapp, registry):
         assert errors[0][0] == "Tank_Level"
     finally:
         bridge.stop()
+
+
+# ---- editor: palette e proprietà --------------------------------------------
+from hmi.editor import WIDGET_MIME, PropertiesDialog, WidgetPalette  # noqa: E402
+
+
+def _window(bus, registry, tmp_path, subscribed=None):
+    project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
+    project.path = tmp_path / "p.json"
+    callback = (lambda p: subscribed.append(set(p.tag_names()))) if subscribed is not None else None
+    window = MainWindow(bus, registry, project, on_project_loaded=callback)
+    window.set_edit_mode(True)
+    return window
+
+
+def test_every_widget_type_has_editor_metadata():
+    for type_name, cls in WIDGET_TYPES.items():
+        assert cls.display_name, type_name
+        keys = [d.key for d in cls.props_schema]
+        assert len(keys) == len(set(keys)), type_name
+
+
+def test_palette_lists_all_types_and_drags_type_name(bus, registry):
+    palette = WidgetPalette(bus, registry, lambda _t: None)
+    types = {palette.item(i).data(Qt.ItemDataRole.UserRole) for i in range(palette.count())}
+    assert types == set(WIDGET_TYPES)
+    mime = palette.mimeData([palette.item(0)])
+    assert bytes(mime.data(WIDGET_MIME).data()).decode() == palette.item(0).data(Qt.ItemDataRole.UserRole)
+
+
+def test_add_widget_from_palette_gets_unique_id_and_is_saved(bus, registry, tmp_path):
+    window = _window(bus, registry, tmp_path)
+    canvas = window.canvases[0]
+    first = window.add_widget("led")
+    second = canvas.add_widget("led", QPoint(500, 400))
+    assert first.spec.id != second.spec.id
+    assert first.spec.id not in {w.id for w in window.project.pages[1].widgets}
+    assert (second.spec.x, second.spec.y) == (400, 380)  # centrato sul punto e agganciato alla griglia
+    assert canvas.selected is second and second.edit_mode
+    assert window.dirty and window.save_project()
+    saved_ids = {w.id for w in HmiProject.load(tmp_path / "p.json").pages[0].widgets}
+    assert {first.spec.id, second.spec.id} <= saved_ids
+
+
+def test_add_widget_is_ignored_outside_edit_mode(bus, registry, tmp_path):
+    window = _window(bus, registry, tmp_path)
+    window.set_edit_mode(False)
+    assert window.add_widget("led") is None
+
+
+def test_properties_dialog_changes_tag_and_props(bus, registry, tmp_path):
+    subscribed = []
+    window = _window(bus, registry, tmp_path, subscribed)
+    canvas = window.canvases[0]
+    led = next(w for w in canvas.widgets if w.spec.id == "led_running")
+    dialog = PropertiesDialog(led.spec, registry, canvas.taken_ids(), (960, 560))
+    dialog.tag_combo.setCurrentText("Alarm_Active")
+    dialog.label_edit.setText("Allarme 2")
+    invert = next(f for f in dialog.fields if f.definition.key == "invert")
+    invert.editor.setChecked(True)
+    spec = dialog.build_spec()
+    assert spec.tag == "Alarm_Active" and spec.label == "Allarme 2"
+    assert spec.props == {"on_color": "#2ecc40", "off_color": "#e74c3c", "invert": True}
+
+    new = canvas.replace_widget(led, spec)
+    assert new in canvas.widgets and led not in canvas.widgets
+    assert canvas.page.widgets[canvas.widgets.index(new)] is spec
+    assert subscribed and "Alarm_Active" in subscribed[-1]
+    publish(bus, "Alarm_Active", True)
+    assert new.value.value is True and not new.is_on  # invert attivo
+
+
+def test_properties_dialog_validation(bus, registry):
+    spec = WidgetSpec(id="a", type="numeric_input", x=0, y=0, width=100, height=40, tag="Speed_Setpoint", props={"min": 0})
+    dialog = PropertiesDialog(spec, registry, {"a", "b"}, (960, 560))
+    dialog.id_edit.setText("b")
+    with pytest.raises(ValueError, match="già"):
+        dialog.build_spec()
+    dialog.id_edit.setText("a")
+    dialog.tag_combo.setCurrentText("Non_Esiste")
+    with pytest.raises(ValueError, match="tabella tag"):
+        dialog.build_spec()
+    dialog.tag_combo.setCurrentText("Speed_Setpoint")
+    fields = {f.definition.key: f for f in dialog.fields}
+    fields["max"].editor.setText("2500,5")
+    fields["min"].editor.setText("")  # vuoto = automatico: la chiave sparisce
+    assert dialog.build_spec().props == {"max": 2500.5}
+    fields["decimals"].editor.setText("x")
+    with pytest.raises(ValueError, match="intero"):
+        dialog.build_spec()
+
+
+def test_properties_dialog_warns_on_incompatible_tag(bus, registry):
+    spec = WidgetSpec(id="b", type="button", x=0, y=0, width=100, height=40, tag="Tank_Level")
+    dialog = PropertiesDialog(spec, registry, set(), (960, 560))
+    assert "⚠" in dialog.tag_info.text()
+    dialog.tag_combo.setCurrentText("Motor_Start")
+    assert "⚠" not in dialog.tag_info.text()
+
+
+def test_duplicate_delete_and_keyboard_nudge(bus, registry, tmp_path):
+    window = _window(bus, registry, tmp_path)
+    canvas = window.canvases[0]
+    original = canvas.widgets[0]
+    canvas.select(original)
+    window.duplicate_action.trigger()
+    copy_ = canvas.selected
+    assert copy_ is not original and copy_.spec.tag == original.spec.tag
+    assert (copy_.spec.x, copy_.spec.y) == (original.spec.x + 20, original.spec.y + 20)
+    from PySide6.QtGui import QKeyEvent
+    canvas.keyPressEvent(QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier))
+    assert copy_.spec.x == original.spec.x + 30
+    count = len(canvas.page.widgets)
+    window.delete_action.trigger()
+    assert len(canvas.page.widgets) == count - 1 and canvas.selected is None
+    assert not window.delete_action.isEnabled()

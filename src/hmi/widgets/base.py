@@ -8,10 +8,11 @@ sono gestiti qui.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, ClassVar, TypeVar
 
 from PySide6.QtCore import QLocale, QPoint, QRect, Qt, Signal
-from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QPen, QResizeEvent
+from PySide6.QtGui import QColor, QContextMenuEvent, QMouseEvent, QPainter, QPaintEvent, QPen, QResizeEvent
 from PySide6.QtWidgets import QLabel, QWidget
 
 from scada_core.models import TagDefinition, TagValue
@@ -26,6 +27,22 @@ STALE_COLOR = "#6c757d"
 ERROR_COLOR = "#e74c3c"
 
 WIDGET_TYPES: dict[str, type["HmiWidget"]] = {}
+
+
+@dataclass(frozen=True)
+class PropDef:
+    """Descrizione di una proprietà di `props`, usata dall'editor per costruire il modulo.
+
+    kind: str | int | float | bool | color | choice | literal (valore JSON/YAML: true, 12, "testo")
+    default: valore applicato dal widget quando la chiave manca; None = calcolato (es. dal tag).
+    """
+
+    key: str
+    label: str
+    kind: str = "str"
+    default: Any = None
+    choices: tuple[str, ...] = ()
+    help: str = ""
 W = TypeVar("W", bound="type[HmiWidget]")
 
 
@@ -52,7 +69,18 @@ def format_number(value: Any, decimals: int) -> str:
 
 class HmiWidget(QWidget):
     type_name: ClassVar[str] = ""
+    # Metadati per palette e dialogo proprietà dell'editor.
+    display_name: ClassVar[str] = ""
+    default_size: ClassVar[tuple[int, int]] = (160, 50)
+    default_props: ClassVar[dict[str, Any]] = {}       # props di un widget appena creato dalla palette
+    props_schema: ClassVar[tuple[PropDef, ...]] = ()
+    tag_kind: ClassVar[str] = "any"                     # any | bool | numeric: tipo di tag atteso
+    needs_writable: ClassVar[bool] = False
+
     geometry_edited = Signal(object)
+    selected = Signal(object)                           # click in modalità modifica
+    properties_requested = Signal(object)               # doppio click in modalità modifica
+    context_requested = Signal(object, QPoint)          # tasto destro in modalità modifica (pos. globale)
 
     def __init__(self, spec: WidgetSpec, bus: TagBus, tag: TagDefinition | None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -61,6 +89,7 @@ class HmiWidget(QWidget):
         self.tag = tag
         self.value: TagValue | None = None
         self.edit_mode = False
+        self.is_selected = False
         self.setObjectName(spec.id)
         self.setGeometry(spec.x, spec.y, spec.width, spec.height)
         self.build()
@@ -147,6 +176,23 @@ class HmiWidget(QWidget):
         self._overlay.raise_()
         self._badge.raise_()
 
+    def set_selected(self, selected: bool) -> None:
+        self.is_selected = selected
+        self._overlay.update()
+
+    @classmethod
+    def tag_problem(cls, tag: TagDefinition | None) -> str:
+        """Motivo per cui `tag` non è adatto a questo tipo di widget ("" se va bene)."""
+        if tag is None:
+            return ""
+        if cls.tag_kind == "bool" and not tag.data_type.is_bool:
+            return f"{cls.display_name or cls.type_name} si aspetta un tag Bool, {tag.name} è {tag.data_type.value}"
+        if cls.tag_kind == "numeric" and not (tag.data_type.is_numeric or tag.data_type.is_bool):
+            return f"{cls.display_name or cls.type_name} si aspetta un tag numerico, {tag.name} è {tag.data_type.value}"
+        if cls.needs_writable and not tag.writable:
+            return f"{tag.name} non è scrivibile: il comando resterà disabilitato"
+        return ""
+
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._overlay.setGeometry(self.rect())
@@ -187,6 +233,18 @@ class _EditOverlay(QWidget):
             self._start = self.owner.geometry()
             self._resizing = self._in_handle(event.position().toPoint())
             self.owner.raise_()
+        if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+            self.owner.selected.emit(self.owner)
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._press = None
+            self.owner.properties_requested.emit(self.owner)
+        event.accept()
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        self.owner.context_requested.emit(self.owner, event.globalPos())
         event.accept()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
@@ -217,11 +275,17 @@ class _EditOverlay(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(52, 152, 219, 40))
-        pen = QPen(QColor("#3498db"), 1, Qt.PenStyle.DashLine)
-        painter.setPen(pen)
-        painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
-        painter.fillRect(self.width() - self.HANDLE, self.height() - self.HANDLE, self.HANDLE, self.HANDLE, QColor("#3498db"))
+        accent = QColor("#f39c12") if self.owner.is_selected else QColor("#3498db")
+        fill = QColor(accent)
+        fill.setAlpha(55 if self.owner.is_selected else 40)
+        painter.fillRect(self.rect(), fill)
+        if self.owner.is_selected:
+            painter.setPen(QPen(accent, 2, Qt.PenStyle.SolidLine))
+            painter.drawRect(self.rect().adjusted(1, 1, -1, -1))
+        else:
+            painter.setPen(QPen(accent, 1, Qt.PenStyle.DashLine))
+            painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        painter.fillRect(self.width() - self.HANDLE, self.height() - self.HANDLE, self.HANDLE, self.HANDLE, accent)
         painter.setPen(QColor("#ffffff"))
         painter.drawText(self.rect().adjusted(3, 2, 0, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, self.owner.spec.id)
 
@@ -230,6 +294,7 @@ class UnknownWidget(HmiWidget):
     """Segnaposto per tipi non registrati: il progetto si apre comunque."""
 
     type_name = "__unknown__"
+    display_name = "Sconosciuto"
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)

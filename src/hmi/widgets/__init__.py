@@ -1,6 +1,6 @@
 """Widget HMI. L'import dei moduli registra i tipi in `WIDGET_TYPES`."""
 
-from .base import WIDGET_TYPES, HmiWidget, UnknownWidget, create_widget, register_widget
+from .base import WIDGET_TYPES, HmiWidget, PropDef, UnknownWidget, create_widget, register_widget
 from .bar_gauge import BarGaugeWidget
 from .button import ButtonWidget
 from .led import LedWidget
@@ -15,6 +15,7 @@ __all__ = [
     "LedWidget",
     "NumericDisplayWidget",
     "NumericInputWidget",
+    "PropDef",
     "UnknownWidget",
     "create_widget",
     "register_widget",

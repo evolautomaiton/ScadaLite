@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBox
 from scada_core.errors import TagValueError
 from scada_core.models import TagValue, coerce_value, int_range
 
-from .base import ERROR_COLOR, MUTED_COLOR, HmiWidget, format_number, register_widget
+from .base import ERROR_COLOR, MUTED_COLOR, HmiWidget, PropDef, format_number, register_widget
 
 _NORMAL_STYLE = "QLineEdit { background:#0f1418; color:#e6e6e6; border:1px solid #56606b; border-radius:3px; padding:2px 4px; }"
 _ERROR_STYLE = f"QLineEdit {{ background:#2a1414; color:#e6e6e6; border:2px solid {ERROR_COLOR}; border-radius:3px; padding:1px 3px; }}"
@@ -23,6 +23,16 @@ _ERROR_STYLE = f"QLineEdit {{ background:#2a1414; color:#e6e6e6; border:2px soli
 @register_widget
 class NumericInputWidget(HmiWidget):
     type_name = "numeric_input"
+    display_name = "Inserimento numerico"
+    default_size = (220, 56)
+    tag_kind = "numeric"
+    needs_writable = True
+    props_schema = (
+        PropDef("min", "Minimo", "float", None, help="vuoto = limite del tipo del tag"),
+        PropDef("max", "Massimo", "float", None, help="vuoto = limite del tipo del tag"),
+        PropDef("decimals", "Decimali", "int", 1, help="ignorato per i tag interi"),
+        PropDef("unit", "Unità", "str", None, help="vuoto = colonna unit della tabella tag"),
+    )
     error = ""  # ultimo messaggio di validazione (vuoto se valido)
 
     def build(self) -> None:

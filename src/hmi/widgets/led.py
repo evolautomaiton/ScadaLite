@@ -8,12 +8,20 @@ from __future__ import annotations
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QPainter, QPaintEvent, QPen, QRadialGradient
 
-from .base import STALE_COLOR, TEXT_COLOR, HmiWidget, register_widget
+from .base import STALE_COLOR, TEXT_COLOR, HmiWidget, PropDef, register_widget
 
 
 @register_widget
 class LedWidget(HmiWidget):
     type_name = "led"
+    display_name = "LED"
+    default_size = (200, 40)
+    tag_kind = "bool"
+    props_schema = (
+        PropDef("on_color", "Colore ON", "color", "#2ecc40"),
+        PropDef("off_color", "Colore OFF", "color", "#e74c3c"),
+        PropDef("invert", "Logica invertita", "bool", False),
+    )
 
     @property
     def is_on(self) -> bool:

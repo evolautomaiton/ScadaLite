@@ -11,12 +11,21 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout
 
 from scada_core.models import TagValue
 
-from .base import MUTED_COLOR, STALE_COLOR, HmiWidget, format_number, register_widget
+from .base import MUTED_COLOR, STALE_COLOR, HmiWidget, PropDef, format_number, register_widget
 
 
 @register_widget
 class NumericDisplayWidget(HmiWidget):
     type_name = "numeric_display"
+    display_name = "Visualizzatore numerico"
+    default_size = (200, 56)
+    tag_kind = "numeric"
+    props_schema = (
+        PropDef("decimals", "Decimali", "int", 1),
+        PropDef("unit", "Unità", "str", None, help="vuoto = colonna unit della tabella tag"),
+        PropDef("font_size", "Dimensione carattere", "int", 22),
+        PropDef("color", "Colore valore", "color", "#7fdbff"),
+    )
 
     def build(self) -> None:
         layout = QVBoxLayout(self)

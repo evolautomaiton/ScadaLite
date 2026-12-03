@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QMessageBox, QPushButton, QSizePolicy, QVBoxLayout
 
 from scada_core.models import TagValue
 
-from .base import HmiWidget, register_widget
+from .base import HmiWidget, PropDef, register_widget
 
 MODES = ("momentary", "toggle", "pulse", "set")
 
@@ -27,6 +27,19 @@ MODES = ("momentary", "toggle", "pulse", "set")
 @register_widget
 class ButtonWidget(HmiWidget):
     type_name = "button"
+    display_name = "Pulsante"
+    default_size = (160, 50)
+    default_props = {"mode": "toggle"}
+    tag_kind = "bool"
+    needs_writable = True
+    props_schema = (
+        PropDef("mode", "Modalità", "choice", "momentary", MODES,
+                "momentary: True finché premuto · toggle: inverte · pulse: impulso · set: scrive «Valore»"),
+        PropDef("pulse_ms", "Durata impulso [ms]", "int", 500),
+        PropDef("value", "Valore (modalità set)", "literal", True, help="es. true, 0, 12.5"),
+        PropDef("confirm", "Testo di conferma", "str", None, help="vuoto = nessuna conferma"),
+        PropDef("on_color", "Colore attivo", "color", "#2e86de"),
+    )
 
     def build(self) -> None:
         self.mode = str(self.prop("mode", "momentary")).lower()

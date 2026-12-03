@@ -129,6 +129,16 @@ Le proprietà di ogni tipo sono documentate in testa al relativo modulo in `src/
 basso a destra con aggancio alla griglia, e con Ctrl+S si salva il progetto. In modalità
 modifica le scritture sono bloccate.
 
+- **Palette "Oggetti"** (a sinistra, visibile solo in modifica): si trascina un tipo di widget
+  sulla pagina, oppure doppio click per aggiungerlo alla pagina corrente. Tasto destro su
+  un punto vuoto della pagina → *Aggiungi qui*. L'id viene generato in automatico (`led_1`, ...).
+- **Proprietà** (doppio click sull'oggetto, tasto destro → *Proprietà…*, oppure Alt+Invio):
+  id, **tag di riferimento** (elenco con ricerca, tipo/scrivibilità/descrizione e avviso se il
+  tag non è adatto al widget), etichetta, posizione/dimensioni e le `props` del tipo.
+  Un campo vuoto significa "valore predefinito". I tag nuovi vengono sottoscritti subito.
+- Oggetto selezionato: frecce per spostarlo di un passo di griglia (Shift = 1 px),
+  Ctrl+D duplica, Canc elimina, Esc deseleziona; dal tasto destro anche primo piano/sfondo.
+
 Un widget con tag in qualità non GOOD (PLC scollegato, nodo inesistente) è mostrato in grigio
 con un badge `!`; il tooltip ne spiega il motivo.
 
@@ -139,6 +149,8 @@ con un badge `!`; il tooltip ne spiega il motivo.
   `register_source("modbus", "pacchetto.modulo:Classe.from_config")`.
 - **Nuovo widget**: sottoclasse di `HmiWidget` con `type_name`, decorata con `@register_widget`,
   che implementa `build()` e `on_value()`; poi importarla in `hmi/widgets/__init__.py`.
+  Per palette e dialogo proprietà dichiarare `display_name`, `default_size`, `tag_kind`
+  (`any`/`bool`/`numeric`), `needs_writable` e `props_schema` (tuple di `PropDef`).
 - **Nuova politica di logging**: sottoclasse di `LogPolicy` più una voce in `POLICY_TYPES`.
 - **Nuova colonna nella tabella tag**: nessuna modifica al codice, si legge da `tag.extra`.
 - **Schema DB**: aggiungere una `Migration` in coda a `MIGRATIONS` e aggiornare `sql/bootstrap.sql`
@@ -161,7 +173,7 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 88 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 96 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
@@ -173,5 +185,5 @@ dei tag non scrivibili, subscription, tag inesistenti e riconnessione dopo il ri
 - HMI, daemon e logger condividono i dati *in-process*: l'HMI apre una propria connessione OPC UA
   al PLC (l'S7-1500 regge più sessioni). Un'IPC tra processi (es. un daemon che ridistribuisce
   i valori) si può aggiungere come nuova `TagSource` senza toccare HMI e logger.
-- L'editor sposta e ridimensiona i widget, ma non li crea né li elimina: per questo si modifica il JSON.
+- L'editor non ha annulla/ripristina né selezione multipla; pagine e canvas si modificano ancora nel JSON.
 - La scrittura da HMI non ha autenticazione operatore né audit su DB (le scritture vanno nel log applicativo).

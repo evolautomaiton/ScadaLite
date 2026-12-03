@@ -9,12 +9,24 @@ from __future__ import annotations
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
 
-from .base import MUTED_COLOR, STALE_COLOR, TEXT_COLOR, HmiWidget, format_number, register_widget
+from .base import MUTED_COLOR, STALE_COLOR, TEXT_COLOR, HmiWidget, PropDef, format_number, register_widget
 
 
 @register_widget
 class BarGaugeWidget(HmiWidget):
     type_name = "bar_gauge"
+    display_name = "Barra"
+    default_size = (300, 50)
+    tag_kind = "numeric"
+    props_schema = (
+        PropDef("min", "Minimo", "float", 0),
+        PropDef("max", "Massimo", "float", 100),
+        PropDef("orientation", "Orientamento", "choice", "horizontal", ("horizontal", "vertical")),
+        PropDef("color", "Colore", "color", "#3fa7ff"),
+        PropDef("show_value", "Mostra valore", "bool", True),
+        PropDef("decimals", "Decimali", "int", 1),
+        PropDef("unit", "Unità", "str", None, help="vuoto = colonna unit della tabella tag"),
+    )
 
     @property
     def vertical(self) -> bool:
