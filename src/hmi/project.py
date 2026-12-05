@@ -5,7 +5,7 @@ Formato:
   "name": "...", "version": 1,
   "canvas": {"width": 1024, "height": 640, "background": "#1e2329", "grid": 10},
   "pages": [
-    {"id": "main", "title": "Panoramica", "widgets": [
+    {"id": "main", "title": "Panoramica", "width": 1280, "height": 800, "widgets": [
       {"id": "led1", "type": "led", "tag": "Motor_Running",
        "x": 20, "y": 20, "width": 160, "height": 40, "label": "Marcia",
        "props": {"on_color": "#2ecc40", "off_color": "#e74c3c"}}
@@ -13,18 +13,20 @@ Formato:
   ]
 }
 `props` contiene le proprietà specifiche del tipo di widget (range, colori, decimali...).
+`width`/`height` di una pagina sono facoltativi: se mancano vale la dimensione di `canvas`.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
 import yaml
 
-from scada_core.config import load_structured_file
+from scada_core.config import load_structured_file, replace_file
 from scada_core.errors import ConfigError
 from scada_core.registry import TagRegistry
 
@@ -62,6 +64,15 @@ class WidgetSpec:
         except (TypeError, ValueError) as exc:
             raise ConfigError(f"{where}: valore non valido ({exc})") from None
 
+    def tag_refs(self) -> list[str]:
+        """Tutti i tag usati: `tag` più quelli delle serie (trend)."""
+        refs = [self.tag] if self.tag else []
+        for item in self.props.get("series") or ():
+            name = item.get("tag") if isinstance(item, dict) else item
+            if name and str(name) not in refs:
+                refs.append(str(name))
+        return refs
+
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"id": self.id, "type": self.type}
         if self.tag:
@@ -74,11 +85,49 @@ class WidgetSpec:
         return data
 
 
+PAGE_FITS = ("cover", "contain", "stretch", "center", "tile")
+
+
 @dataclass
 class PageSpec:
     id: str
     title: str
     widgets: list[WidgetSpec] = field(default_factory=list)
+    background: str | None = None            # colore; None = quello del canvas
+    background_image: str | None = None      # percorso relativo alla cartella del progetto
+    background_fit: str = "cover"
+    width: int | None = None                 # pixel; None = dimensione del canvas del progetto
+    height: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"id": self.id, "title": self.title}
+        if self.width:
+            data["width"] = self.width
+        if self.height:
+            data["height"] = self.height
+        if self.background:
+            data["background"] = self.background
+        if self.background_image:
+            data["background_image"] = self.background_image
+            data["background_fit"] = self.background_fit
+        data["widgets"] = [w.to_dict() for w in self.widgets]
+        return data
+
+
+MIN_PAGE_SIZE = 100
+MAX_PAGE_SIZE = 10000
+
+
+def _page_size(value: Any, where: str) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        size = int(value)
+    except (TypeError, ValueError):
+        raise ConfigError(f"{where}: dimensione {value!r} non valida") from None
+    if not MIN_PAGE_SIZE <= size <= MAX_PAGE_SIZE:
+        raise ConfigError(f"{where}: dimensione {size} fuori dall'intervallo {MIN_PAGE_SIZE}-{MAX_PAGE_SIZE}")
+    return size
 
 
 @dataclass
@@ -123,6 +172,8 @@ class HmiProject:
         widget_ids: set[str] = set()
         for p_index, page_data in enumerate(data.get("pages") or []):
             page_id = str(page_data.get("id", f"page{p_index + 1}"))
+            if any(p.id == page_id for p in pages):
+                raise ConfigError(f"{source}: id pagina duplicato {page_id!r}")
             widgets = []
             for w_index, widget_data in enumerate(page_data.get("widgets") or []):
                 spec = WidgetSpec.from_dict(widget_data, f"{source}: pagina {page_id!r}, widget #{w_index + 1}")
@@ -130,7 +181,19 @@ class HmiProject:
                     raise ConfigError(f"{source}: id widget duplicato {spec.id!r}")
                 widget_ids.add(spec.id)
                 widgets.append(spec)
-            pages.append(PageSpec(page_id, str(page_data.get("title", page_id)), widgets))
+            fit = str(page_data.get("background_fit", "cover")).lower()
+            pages.append(
+                PageSpec(
+                    page_id,
+                    str(page_data.get("title", page_id)),
+                    widgets,
+                    background=page_data.get("background") or None,
+                    background_image=page_data.get("background_image") or None,
+                    background_fit=fit if fit in PAGE_FITS else "cover",
+                    width=_page_size(page_data.get("width"), f"{source}: pagina {page_id!r}"),
+                    height=_page_size(page_data.get("height"), f"{source}: pagina {page_id!r}"),
+                )
+            )
         if not pages:
             raise ConfigError(f"{source}: il progetto non contiene pagine")
         return cls(name=str(data.get("name", "HMI")), pages=pages, canvas=canvas)
@@ -145,9 +208,7 @@ class HmiProject:
                 "background": self.canvas.background,
                 "grid": self.canvas.grid,
             },
-            "pages": [
-                {"id": p.id, "title": p.title, "widgets": [w.to_dict() for w in p.widgets]} for p in self.pages
-            ],
+            "pages": [p.to_dict() for p in self.pages],
         }
 
     def save(self, path: str | Path | None = None) -> Path:
@@ -160,17 +221,58 @@ class HmiProject:
             text = json.dumps(self.to_dict(), indent=2, ensure_ascii=False) + "\n"
         tmp = target.with_suffix(target.suffix + ".tmp")
         tmp.write_text(text, encoding="utf-8")
-        tmp.replace(target)  # scrittura atomica: niente progetto troncato se il salvataggio si interrompe
+        replace_file(tmp, target)  # scrittura atomica: niente progetto troncato se il salvataggio si interrompe
         self.path = target
         return target
 
     # ---- interrogazioni ----------------------------------------------------
+    def page_size(self, page: PageSpec) -> tuple[int, int]:
+        return page.width or self.canvas.width, page.height or self.canvas.height
+
+    def page(self, page_id: str) -> PageSpec | None:
+        return next((p for p in self.pages if p.id == page_id), None)
+
+    def new_page_id(self, title: str) -> str:
+        """Id univoco ricavato dal titolo ("Sala pompe" -> "sala_pompe", poi "sala_pompe_2"...)."""
+        base = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_") or "pagina"
+        taken = {p.id for p in self.pages}
+        candidate, n = base, 2
+        while candidate in taken:
+            candidate, n = f"{base}_{n}", n + 1
+        return candidate
+
+    def page_links(self, page_id: str) -> list[WidgetSpec]:
+        """Pulsanti di navigazione che portano alla pagina `page_id`."""
+        return [w for w in self.all_widgets() if w.type == "page_button" and w.props.get("page") == page_id]
+
     def all_widgets(self) -> Iterable[WidgetSpec]:
         for page in self.pages:
             yield from page.widgets
 
     def tag_names(self) -> set[str]:
-        return {w.tag for w in self.all_widgets() if w.tag}
+        return {name for w in self.all_widgets() for name in w.tag_refs()}
+
+    def rename_tags(self, renames: dict[str, str]) -> int:
+        """Aggiorna i riferimenti ai tag rinominati (tag del widget e serie dei trend)."""
+        changed = 0
+        for widget in self.all_widgets():
+            if widget.tag in renames:
+                widget.tag = renames[widget.tag]
+                changed += 1
+            series = widget.props.get("series")
+            if isinstance(series, list):
+                for index, item in enumerate(series):
+                    name = item.get("tag") if isinstance(item, dict) else item
+                    if name in renames:
+                        if isinstance(item, dict):
+                            item["tag"] = renames[name]
+                        else:
+                            series[index] = renames[name]
+                        changed += 1
+        return changed
+
+    def widgets_using(self, tag: str) -> list[str]:
+        return [w.id for w in self.all_widgets() if tag in w.tag_refs()]
 
     def validate(self, registry: TagRegistry, known_types: Iterable[str]) -> list[str]:
         """Problemi non bloccanti (il widget viene comunque mostrato, disabilitato)."""
@@ -179,6 +281,9 @@ class HmiProject:
         for widget in self.all_widgets():
             if widget.type not in known:
                 problems.append(f"widget {widget.id}: tipo {widget.type!r} sconosciuto (disponibili: {sorted(known)})")
-            if widget.tag and widget.tag not in registry:
-                problems.append(f"widget {widget.id}: tag {widget.tag!r} non presente nella tabella tag")
+            for name in widget.tag_refs():
+                if name not in registry:
+                    problems.append(f"widget {widget.id}: tag {name!r} non presente nella tabella tag")
+            if widget.type == "page_button" and self.page(str(widget.props.get("page") or "")) is None:
+                problems.append(f"widget {widget.id}: pagina di destinazione {widget.props.get('page')!r} inesistente")
         return problems

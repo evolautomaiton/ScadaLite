@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from hmi.bridge import SourceBridge  # noqa: E402
 from hmi.main_window import MainWindow  # noqa: E402
-from hmi.project import HmiProject, WidgetSpec  # noqa: E402
+from hmi.project import HmiProject, PageSpec, WidgetSpec  # noqa: E402
 from hmi.tag_bus import TagBus  # noqa: E402
 from hmi.widgets import WIDGET_TYPES, UnknownWidget, create_widget  # noqa: E402
 
@@ -59,9 +59,9 @@ def publish(bus, name, value, quality=Quality.GOOD):
 # ---- progetto --------------------------------------------------------------
 def test_example_project_is_valid(registry):
     project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
-    assert [p.id for p in project.pages] == ["motore", "serbatoio"]
+    assert [p.id for p in project.pages] == ["motore", "serbatoio", "trend"]
     assert project.validate(registry, WIDGET_TYPES) == []
-    assert {"button", "led", "numeric_display", "numeric_input", "bar_gauge"} <= {w.type for w in project.all_widgets()}
+    assert set(WIDGET_TYPES) <= {w.type for w in project.all_widgets()}
 
 
 @pytest.mark.parametrize("suffix", [".json", ".yaml"])
@@ -344,3 +344,333 @@ def test_duplicate_delete_and_keyboard_nudge(bus, registry, tmp_path):
     window.delete_action.trigger()
     assert len(canvas.page.widgets) == count - 1 and canvas.selected is None
     assert not window.delete_action.isEnabled()
+
+
+# ---- testo, immagini, trend -----------------------------------------------------
+import math  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
+
+from hmi.editor import PageDialog, copy_into_project  # noqa: E402
+from hmi.graphics import load_image, project_relative, target_rect  # noqa: E402
+from hmi.history import DbSettings, HistoryError, MariaDBHistory, MemoryHistory  # noqa: E402
+from hmi.widgets.base import format_number  # noqa: E402
+from hmi.widgets.trend import _decimate, nice_step, normalize_series, step_decimals  # noqa: E402
+from PySide6.QtCore import QRectF, QSizeF  # noqa: E402
+
+SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#f00"/></svg>'
+
+
+def at(t):
+    return datetime.fromtimestamp(t, timezone.utc)
+
+
+def test_text_widget_formats_tag_value(bus, registry):
+    text = make(bus, registry, "text", "Tank_Level", text="Livello {value} {unit}", decimals=2)
+    assert text.text() == "Livello — %"
+    publish(bus, "Tank_Level", 42.125)
+    assert text.text() == f"Livello {format_number(42.125, 2)} %"
+    plain = make(bus, registry, "text", None, text="Titolo", bold=True, background="#000000", border_color="#ffffff")
+    assert plain.text() == "Titolo" and plain.text_font().bold()
+    plain.grab()
+
+
+def test_passive_widgets_let_clicks_through_only_in_operation(bus, registry):
+    text = make(bus, registry, "text", None, text="x")
+    assert text.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    text.set_edit_mode(True)
+    assert not text.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    text.set_edit_mode(False)
+    assert text.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    button = make(bus, registry, "button", "Motor_Start")
+    assert not button.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+
+def test_image_widget_svg_and_missing_file(bus, registry, tmp_path):
+    (tmp_path / "logo.svg").write_text(SVG)
+    spec = WidgetSpec(id="img", type="image", x=0, y=0, width=80, height=40, props={"file": "logo.svg", "fit": "contain"})
+    image = create_widget(spec, bus, registry, base_dir=tmp_path)
+    assert image.asset().ok and image.config_problem() == ""
+    assert image.grab().toImage().pixelColor(40, 20).red() > 200
+    spec_missing = WidgetSpec(id="img2", type="image", x=0, y=0, width=80, height=40, props={"file": "manca.png"})
+    missing = create_widget(spec_missing, bus, registry, base_dir=tmp_path)
+    assert "non trovato" in missing.config_problem()
+    assert missing._badge.isVisibleTo(missing)
+    missing.grab()
+
+
+def test_image_fit_geometry_and_relative_paths(tmp_path):
+    rect = QRectF(0, 0, 100, 100)
+    assert target_rect(QSizeF(200, 100), rect, "contain") == QRectF(0, 25, 100, 50)
+    assert target_rect(QSizeF(200, 100), rect, "cover") == QRectF(-50, 0, 200, 100)
+    assert target_rect(QSizeF(200, 100), rect, "stretch") == rect
+    assert target_rect(QSizeF(20, 10), rect, "center") == QRectF(40, 45, 20, 10)
+    (tmp_path / "images").mkdir()
+    inside = tmp_path / "images" / "a.svg"
+    inside.write_text(SVG)
+    assert project_relative(inside, tmp_path) == "images/a.svg"
+    assert load_image(inside).ok and load_image(inside) is load_image(inside)  # cache
+
+
+def test_copy_into_project_never_overwrites(tmp_path):
+    project, outside = tmp_path / "proj", tmp_path / "ext"
+    project.mkdir(); outside.mkdir()
+    first = outside / "pompa.svg"
+    first.write_text(SVG)
+    assert copy_into_project(first, project) == project / "images" / "pompa.svg"
+    assert copy_into_project(first, project) == project / "images" / "pompa.svg"  # identico: riusato
+    first.write_text(SVG.replace("#f00", "#0f0"))
+    assert copy_into_project(first, project) == project / "images" / "pompa_1.svg"
+
+
+def test_page_background_roundtrip_and_dialog(tmp_path, qapp):
+    project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
+    page = project.pages[0]
+    dialog = PageDialog(page, project.canvas, tmp_path)
+    dialog.title_edit.setText("Motore principale")
+    dialog.color_edit.line.setText("#101010")
+    dialog.image_edit.line.setText("images/sfondo.svg")
+    dialog.fit_combo.setCurrentText("contain")
+    assert dialog.apply() and not dialog.apply()
+    saved = HmiProject.load(project.save(tmp_path / "p.json")).pages[0]
+    assert (saved.title, saved.background, saved.background_image, saved.background_fit) == (
+        "Motore principale", "#101010", "images/sfondo.svg", "contain")
+
+
+def test_page_background_image_is_drawn(bus, registry, tmp_path):
+    (tmp_path / "bg.svg").write_text(SVG)
+    project = HmiProject.from_dict({"pages": [{"id": "p", "background_image": "bg.svg", "background_fit": "stretch", "widgets": []}]})
+    project.path = tmp_path / "p.json"
+    window = MainWindow(bus, registry, project)
+    assert window.canvases[0].grab().toImage().pixelColor(10, 10).red() > 200
+
+
+def test_trend_helpers():
+    assert normalize_series(["A", {"tag": "B", "color": "#123456"}, {"tag": ""}]) == [
+        {"tag": "A", "color": "#3fa7ff"}, {"tag": "B", "color": "#123456"}]
+    assert nice_step(100, 5) == 20 and nice_step(1, 5) == 0.2 and nice_step(12, 5) == 2.5
+    assert (step_decimals(20), step_decimals(2.5), step_decimals(0.25)) == (0, 1, 2)
+    points = [(i / 100, float(i % 7)) for i in range(10_000)]
+    reduced = _decimate(points, lambda t: t, 100)
+    assert len(reduced) <= 400 and max(v for _, v in reduced) == 6 and min(v for _, v in reduced) == 0
+
+
+def test_project_collects_trend_tags(registry):
+    spec = WidgetSpec(id="t", type="trend", x=0, y=0, width=100, height=100, props={"series": [{"tag": "Tank_Level"}, "Ghost"]})
+    project = HmiProject(name="x", pages=[PageSpec("p", "p", [spec])])
+    assert {"Tank_Level", "Ghost"} <= project.tag_names()
+    assert any("Ghost" in problem for problem in project.validate(registry, WIDGET_TYPES))
+
+
+def _trend(bus, registry, span=600, **props):
+    spec = WidgetSpec(id="tr", type="trend", x=0, y=0, width=500, height=250,
+                      props={"series": [{"tag": "Tank_Level"}, {"tag": "Motor_Running"}], "span_s": span, **props})
+    return create_widget(spec, bus, registry)
+
+
+def test_trend_realtime_prefill_and_gaps(bus, registry):
+    now = time.time()
+    bus.publish(TagValue("Tank_Level", 10.0, Quality.GOOD, at(now - 30)))
+    QApplication.processEvents()
+    trend = _trend(bus, registry)
+    assert trend.data["Tank_Level"] == [(pytest.approx(now - 30), 10.0)]  # dal buffer del bus
+    bus.publish(TagValue("Tank_Level", 20.0, Quality.GOOD, at(now - 20)))
+    bus.publish(TagValue("Tank_Level", None, Quality.BAD, at(now - 10)))
+    bus.publish(TagValue("Motor_Running", True, Quality.GOOD, at(now - 5)))
+    QApplication.processEvents()
+    assert trend.value_at("Tank_Level", now - 15) == 20.0
+    assert trend.value_at("Tank_Level", now - 5) is None  # qualità BAD: linea interrotta
+    assert math.isnan(trend.data["Tank_Level"][-1][1])
+    assert trend.value_at("Motor_Running", now) == 1.0 and trend.is_step("Motor_Running")
+    assert trend.unit_of("Tank_Level") == "%"
+    trend.plot.hover_x = 300
+    trend.resize(500, 250)
+    trend.grab()
+    trend.detach()
+
+
+def test_trend_loads_history_for_longer_spans(bus, registry):
+    now = time.time()
+    bus.history = MemoryHistory({"Tank_Level": [(now - 3000, 5.0), (now - 1000, 7.0), (now - 500, 8.0)]})
+    bus.publish(TagValue("Tank_Level", 9.0, Quality.GOOD, at(now - 100)))
+    QApplication.processEvents()
+    trend = _trend(bus, registry, span=600)
+    process_until(lambda: trend.history_status == "" and trend.data["Tank_Level"][0][1] == 7.0)
+    assert [v for _, v in trend.data["Tank_Level"]] == [7.0, 8.0, 9.0]  # ultimo prima dell'intervallo + storico + tempo reale
+    trend.set_span(3600)
+    process_until(lambda: trend.data["Tank_Level"][0][1] == 5.0)
+    assert [v for _, v in trend.data["Tank_Level"]] == [5.0, 7.0, 8.0, 9.0]
+    queries = len(bus.history.queries)
+    trend.set_span(300)  # intervallo già coperto: nessuna nuova query
+    assert len(bus.history.queries) == queries
+    trend.detach()
+
+
+def test_trend_history_errors_are_shown_not_raised(bus, registry):
+    bus.history = MariaDBHistory(DbSettings(host="127.0.0.1", port=1, connect_timeout_s=1))
+    trend = _trend(bus, registry, span=600)
+    process_until(lambda: trend.history_status == "storico non disponibile", timeout=10)
+    assert "non disponibile" in trend.status_label.toolTip()
+    with pytest.raises(HistoryError):
+        bus.history.query("Tank_Level", at(time.time() - 60), at(time.time()))
+    trend.detach()
+
+
+def test_series_field_in_properties_dialog(bus, registry):
+    spec = WidgetSpec(id="tr", type="trend", x=0, y=0, width=300, height=200, props={"series": []})
+    dialog = PropertiesDialog(spec, registry, {"tr"}, (960, 560))
+    assert not dialog.uses_tag
+    series_field = next(f for f in dialog.fields if f.definition.key == "series")
+    editor = series_field.editor
+    editor.tag_combo.setCurrentText("Tank_Level")
+    editor._add_current()
+    editor.tag_combo.setCurrentText("Tank_Level")
+    editor._add_current()  # doppione ignorato
+    editor.tag_combo.setCurrentText("Temperature")
+    editor._add_current()
+    editor.list.setCurrentRow(1)
+    editor._move(-1)
+    result = dialog.build_spec()
+    assert [s["tag"] for s in result.props["series"]] == ["Temperature", "Tank_Level"]
+    assert result.tag is None and len({s["color"] for s in result.props["series"]}) == 2
+
+
+def test_text_properties_dialog_multiline(bus, registry):
+    spec = WidgetSpec(id="tx", type="text", x=0, y=0, width=100, height=40, props={"text": "a"})
+    dialog = PropertiesDialog(spec, registry, {"tx"}, (960, 560))
+    fields = {f.definition.key: f for f in dialog.fields}
+    fields["text"].editor.setPlainText("riga 1\nriga 2")
+    fields["font_family"].editor.setCurrentText("Monospace")
+    fields["background"].editor.line.setText("#202020")
+    assert dialog.build_spec().props == {"text": "riga 1\nriga 2", "font_family": "Monospace", "background": "#202020"}
+
+
+# ---- pagine: dimensioni, nuova pagina, pulsante pagina ---------------------------
+from hmi.widgets import PageButtonWidget  # noqa: E402
+from PySide6.QtWidgets import QMessageBox  # noqa: E402
+
+
+def test_page_size_roundtrip_and_validation(tmp_path):
+    project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
+    trend = project.page("trend")
+    assert project.page_size(trend) == (960, 620)
+    assert project.page_size(project.page("motore")) == (project.canvas.width, project.canvas.height)
+    saved = HmiProject.load(project.save(tmp_path / "p.json"))
+    assert (saved.page("trend").width, saved.page("trend").height) == (None, 620)
+    for bad in ({"id": "a", "width": 50}, {"id": "a", "height": "x"}):
+        with pytest.raises(ConfigError):
+            HmiProject.from_dict({"pages": [bad]})
+    with pytest.raises(ConfigError, match="duplicato"):
+        HmiProject.from_dict({"pages": [{"id": "a"}, {"id": "a"}]})
+    assert project.new_page_id("Sala Pompe!") == "sala_pompe"
+    assert project.new_page_id("Motore") == "motore_2"
+
+
+def test_page_dialog_size_presets_and_outside_warning(tmp_path, qapp):
+    project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
+    page = project.page("motore")
+    dialog = PageDialog(page, project.canvas, tmp_path)
+    assert dialog.preset_combo.currentIndex() == 1  # dimensione del progetto
+    dialog.width_spin.setValue(1920)
+    dialog.height_spin.setValue(1080)
+    assert dialog.preset_combo.currentText() == "1920 × 1080" and not dialog.widgets_outside()
+    dialog.width_spin.setValue(500)
+    assert {w.id for w in dialog.widgets_outside()} >= {"btn_reset", "bar_speed"}
+    assert "escono" in dialog.size_info.text()
+    dialog.preset_combo.setCurrentIndex(1)
+    dialog._apply_preset(1)
+    dialog.height_spin.setValue(700)
+    assert dialog.apply() and (page.width, page.height) == (None, 700)
+
+
+def test_canvas_takes_page_size_and_resizes(bus, registry, tmp_path, monkeypatch):
+    window = _window(bus, registry, tmp_path)
+    sizes = {c.page.id: (c.width(), c.height()) for c in window.canvases}
+    assert sizes["trend"] == (960, 620) and sizes["motore"] == (960, 560)
+    canvas = window.canvases[0]
+    window.set_edit_mode(True)
+
+    def fake_exec(dialog):
+        dialog.width_spin.setValue(1280)
+        dialog.height_spin.setValue(800)
+        return PageDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(PageDialog, "exec", fake_exec)
+    assert canvas.edit_page()
+    assert (canvas.width(), canvas.height()) == (1280, 800) and window.dirty
+
+
+def test_new_move_and_delete_page(bus, registry, tmp_path, monkeypatch):
+    window = _window(bus, registry, tmp_path)
+    window.set_edit_mode(False)
+    assert window.new_page(ask=False) is None  # solo in modalità modifica
+    window.set_edit_mode(True)
+    assert window.edit_toolbar.isVisibleTo(window) and window.new_page_action.isEnabled()
+    window.tabs.setCurrentIndex(0)
+    canvas = window.new_page(ask=False, title="Sala pompe")
+    assert [p.id for p in window.project.pages] == ["motore", "sala_pompe", "serbatoio", "trend"]
+    assert window.current_canvas is canvas and canvas.edit_mode and window.tabs.tabText(1) == "Sala pompe"
+    assert window.dirty
+    # i pulsanti delle altre pagine conoscono la nuova pagina
+    button = window.canvases[0].add_widget("page_button")
+    assert "sala_pompe" in button.pages
+    # spostamento: progetto, canvas e schede restano allineati
+    window.move_page(1)
+    assert [p.id for p in window.project.pages] == ["motore", "serbatoio", "sala_pompe", "trend"]
+    assert [c.page.id for c in window.canvases] == [p.id for p in window.project.pages]
+    assert window.tabs.tabText(2) == "Sala pompe" and window.current_canvas is canvas
+    # eliminazione: i pulsanti che la puntavano mostrano il problema
+    button.spec.props["page"] = "sala_pompe"
+    button.set_pages(button.pages, "motore")
+    assert window.delete_page(confirm=False)
+    assert [p.id for p in window.project.pages] == ["motore", "serbatoio", "trend"]
+    assert "inesistente" in button.config_problem() and not button.button.isEnabled()
+    saved = HmiProject.load(window.project.save())
+    assert [p.id for p in saved.pages] == ["motore", "serbatoio", "trend"]
+    assert any("inesistente" in problem for problem in saved.validate(registry, WIDGET_TYPES))
+
+
+def test_last_page_cannot_be_deleted(bus, registry, tmp_path, monkeypatch):
+    project = HmiProject.from_dict({"pages": [{"id": "solo", "widgets": []}]})
+    window = MainWindow(bus, registry, project)
+    window.set_edit_mode(True)
+    assert not window.delete_page_action.isEnabled()
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    assert not window.delete_page(confirm=False) and len(window.project.pages) == 1
+
+
+def test_page_button_navigates_only_in_operation(bus, registry, tmp_path):
+    window = _window(bus, registry, tmp_path)
+    window.set_edit_mode(False)
+    motore = window.canvases[0]
+    nav = next(w for w in motore.widgets if isinstance(w, PageButtonWidget) and w.target == "trend")
+    own = next(w for w in motore.widgets if isinstance(w, PageButtonWidget) and w.target == "motore")
+    assert nav.button.text() == "Trend" and not nav.config_problem()
+    assert "#2e86de" in own.button.styleSheet()  # pagina corrente evidenziata
+    nav.button.click()
+    assert window.current_canvas.page.id == "trend"
+    window.tabs.setCurrentIndex(0)
+    window.set_edit_mode(True)
+    nav.button.click()
+    assert window.current_canvas.page.id == "motore"
+    # il titolo della pagina rinominata si aggiorna nei pulsanti
+    window.canvases[2].page.title = "Grafici"
+    window.canvases[2].page_changed.emit()
+    assert nav.button.text() == "Grafici" and window.tabs.tabText(2) == "Grafici"
+
+
+def test_page_button_properties_dialog_lists_pages(bus, registry, tmp_path):
+    window = _window(bus, registry, tmp_path)
+    canvas = window.canvases[0]
+    window.set_edit_mode(True)
+    button = canvas.add_widget("page_button")
+    assert "nessuna pagina" in button.config_problem()
+    dialog = PropertiesDialog(button.spec, registry, canvas.taken_ids(), (960, 560), pages=canvas.page_titles())
+    combo = next(f.editor for f in dialog.fields if f.definition.key == "page")
+    assert [combo.itemData(i) for i in range(combo.count())] == ["", "motore", "serbatoio", "trend"]
+    combo.setCurrentIndex(combo.findData("serbatoio"))
+    dialog.label_edit.setText("")
+    dialog.accept()
+    spec = dialog.result_spec
+    assert spec.props["page"] == "serbatoio" and not dialog.uses_tag
+    new = canvas.replace_widget(button, spec)
+    assert new.button.text() == "Serbatoio" and not new.config_problem()

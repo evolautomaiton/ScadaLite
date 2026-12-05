@@ -3,19 +3,27 @@
 from .base import WIDGET_TYPES, HmiWidget, PropDef, UnknownWidget, create_widget, register_widget
 from .bar_gauge import BarGaugeWidget
 from .button import ButtonWidget
+from .image import ImageWidget
 from .led import LedWidget
 from .numeric_display import NumericDisplayWidget
 from .numeric_input import NumericInputWidget
+from .page_button import PageButtonWidget
+from .text import TextWidget
+from .trend import TrendWidget
 
 __all__ = [
     "WIDGET_TYPES",
     "BarGaugeWidget",
     "ButtonWidget",
     "HmiWidget",
+    "ImageWidget",
     "LedWidget",
     "NumericDisplayWidget",
     "NumericInputWidget",
+    "PageButtonWidget",
     "PropDef",
+    "TextWidget",
+    "TrendWidget",
     "UnknownWidget",
     "create_widget",
     "register_widget",

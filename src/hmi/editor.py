@@ -10,11 +10,13 @@
 from __future__ import annotations
 
 import copy
+import shutil
+from pathlib import Path
 from typing import Any, Callable
 
 import yaml
 from PySide6.QtCore import QMimeData, QPoint, QSize, Qt
-from PySide6.QtGui import QColor, QDrag, QIcon, QPainter, QPixmap, QRegion
+from PySide6.QtGui import QColor, QDrag, QFontDatabase, QIcon, QPainter, QPixmap, QRegion
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -22,14 +24,19 @@ from PySide6.QtWidgets import (
     QCompleter,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
+    QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -38,9 +45,11 @@ from PySide6.QtWidgets import (
 from scada_core.models import TagDefinition
 from scada_core.registry import TagRegistry
 
-from .project import WidgetSpec
+from .graphics import IMAGE_FILTER, project_relative
+from .project import MAX_PAGE_SIZE, MIN_PAGE_SIZE, PAGE_FITS, CanvasSpec, PageSpec, WidgetSpec
 from .tag_bus import TagBus
 from .widgets import WIDGET_TYPES, HmiWidget, PropDef
+from .widgets.trend import SERIES_COLORS, normalize_series
 
 WIDGET_MIME = "application/x-scada-lite-widget"
 NO_TAG = "(nessun tag)"
@@ -61,7 +70,7 @@ def new_widget_spec(type_name: str, widget_id: str, x: int, y: int) -> WidgetSpe
         y=y,
         width=width,
         height=height,
-        label=cls.display_name or type_name,
+        label="" if cls.label_placeholder else (cls.display_name or type_name),  # vuoto = valore automatico
         props=copy.deepcopy(cls.default_props),
     )
 
@@ -113,7 +122,7 @@ class WidgetPalette(QListWidget):
 def _preview_icon(cls: type[HmiWidget], bus: TagBus, registry: TagRegistry, size: QSize) -> QIcon:
     """Anteprima del widget disegnata da un'istanza non collegata a nessun tag."""
     spec = new_widget_spec(cls.type_name, f"__preview_{cls.type_name}", 0, 0)
-    spec.width = min(spec.width, 170)  # i widget molto larghi (barra) diventerebbero una riga illeggibile
+    spec.width, spec.height = min(spec.width, 170), min(spec.height, 90)  # anteprima leggibile anche dei widget grandi
     try:
         widget = cls(spec, bus, None)
         widget._badge.hide()
@@ -140,7 +149,7 @@ class _ColorEdit(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.line = QLineEdit(value)
-        self.line.setPlaceholderText(default or "")
+        self.line.setPlaceholderText(default or "nessuno")
         self.swatch = QPushButton()
         self.swatch.setFixedSize(28, 22)
         self.swatch.setToolTip("Scegli colore…")
@@ -152,9 +161,14 @@ class _ColorEdit(QWidget):
         self._refresh()
 
     def _refresh(self) -> None:
-        color = QColor(self.line.text().strip() or (self._default or "#000000"))
-        shown = color.name() if color.isValid() else "transparent"
-        self.swatch.setStyleSheet(f"background:{shown}; border:1px solid #56606b; border-radius:3px;")
+        text = self.line.text().strip() or (self._default or "")
+        color = QColor(text)
+        if text and color.isValid():
+            self.swatch.setText("")
+            self.swatch.setStyleSheet(f"background:{color.name()}; border:1px solid #56606b; border-radius:3px;")
+        else:
+            self.swatch.setText("∅")  # nessun colore: trasparente
+            self.swatch.setStyleSheet("border:1px solid #56606b; border-radius:3px;")
 
     def _pick(self) -> None:
         start = QColor(self.line.text().strip() or (self._default or "#ffffff"))
@@ -166,14 +180,182 @@ class _ColorEdit(QWidget):
         return self.line.text().strip()
 
 
+class _FileEdit(QWidget):
+    """Percorso di un'immagine; scegliendo un file fuori dal progetto si propone di copiarlo in images/."""
+
+    def __init__(self, value: str, base_dir: Path, placeholder: str = "") -> None:
+        super().__init__()
+        self.base_dir = base_dir
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.line = QLineEdit(value)
+        self.line.setPlaceholderText(placeholder or "nessun file")
+        browse = QPushButton("Sfoglia…")
+        browse.clicked.connect(self._browse)
+        layout.addWidget(self.line, 1)
+        layout.addWidget(browse)
+
+    def _browse(self) -> None:
+        images = self.base_dir / "images"
+        start = images if images.is_dir() else self.base_dir
+        path, _ = QFileDialog.getOpenFileName(self, "Scegli immagine", str(start), IMAGE_FILTER)
+        if not path:
+            return
+        chosen = Path(path)
+        if project_relative(chosen, self.base_dir) == str(chosen.resolve()):  # fuori dal progetto
+            answer = QMessageBox.question(
+                self,
+                "Copia nel progetto",
+                f"{chosen.name} è fuori dalla cartella del progetto.\n"
+                "Copiarlo in images/ così il progetto resta trasferibile su un'altra postazione?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                chosen = copy_into_project(chosen, self.base_dir)
+        self.line.setText(project_relative(chosen, self.base_dir))
+
+    def text(self) -> str:
+        return self.line.text().strip()
+
+
+def copy_into_project(source: Path, base_dir: Path) -> Path:
+    """Copia `source` in base_dir/images senza sovrascrivere file diversi con lo stesso nome."""
+    target_dir = base_dir / "images"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / source.name
+    n = 1
+    while target.exists() and target.read_bytes() != source.read_bytes():
+        target = target_dir / f"{source.stem}_{n}{source.suffix}"
+        n += 1
+    if not target.exists():
+        shutil.copy2(source, target)
+    return target
+
+
+class _SeriesEdit(QWidget):
+    """Elenco delle serie di un trend: tag, colore, ordine."""
+
+    def __init__(self, series: list[dict[str, str]], registry: TagRegistry) -> None:
+        super().__init__()
+        self.registry = registry
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.list = QListWidget()
+        self.list.setFixedHeight(110)
+        layout.addWidget(self.list)
+
+        add_row = QHBoxLayout()
+        self.tag_combo = QComboBox()
+        self.tag_combo.setEditable(True)
+        self.tag_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        names = [t.name for t in sorted(registry, key=lambda t: t.name.lower()) if t.data_type.is_numeric or t.data_type.is_bool]
+        self.tag_combo.addItems(names)
+        completer = QCompleter(names, self.tag_combo)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self.tag_combo.setCompleter(completer)
+        self.tag_combo.setCurrentText("")
+        add = QPushButton("Aggiungi")
+        add.clicked.connect(self._add_current)
+        add_row.addWidget(self.tag_combo, 1)
+        add_row.addWidget(add)
+        layout.addLayout(add_row)
+
+        tools = QHBoxLayout()
+        for text, tip, slot in (
+            ("Colore…", "Colore della serie selezionata", self._pick_color),
+            ("↑", "Sposta su", lambda: self._move(-1)),
+            ("↓", "Sposta giù", lambda: self._move(1)),
+            ("Rimuovi", "Rimuovi la serie selezionata", self._remove),
+        ):
+            button = QPushButton(text)
+            button.setToolTip(tip)
+            button.clicked.connect(slot)
+            tools.addWidget(button)
+        tools.addStretch(1)
+        layout.addLayout(tools)
+        for entry in normalize_series(series):
+            self._add_item(entry)
+
+    def _add_item(self, entry: dict[str, str]) -> None:
+        item = QListWidgetItem()
+        item.setData(Qt.ItemDataRole.UserRole, dict(entry))
+        self._refresh_item(item)
+        self.list.addItem(item)
+
+    def _refresh_item(self, item: QListWidgetItem) -> None:
+        entry = item.data(Qt.ItemDataRole.UserRole)
+        pixmap = QPixmap(14, 14)
+        pixmap.fill(QColor(entry["color"]))
+        item.setIcon(QIcon(pixmap))
+        known = entry["tag"] in self.registry
+        item.setText(entry["tag"] + ("" if known else "  (non nella tabella tag)"))
+        if entry.get("label"):
+            item.setText(f"{item.text()} — {entry['label']}")
+
+    def _add_current(self) -> None:
+        name = self.tag_combo.currentText().strip()
+        if not name:
+            return
+        if name not in self.registry:
+            QMessageBox.warning(self, "Tag sconosciuto", f"Il tag {name!r} non è presente nella tabella tag.")
+            return
+        if name in [e["tag"] for e in self.value()]:
+            return
+        used = {e["color"] for e in self.value()}
+        color = next((c for c in SERIES_COLORS if c not in used), SERIES_COLORS[self.list.count() % len(SERIES_COLORS)])
+        self._add_item({"tag": name, "color": color})
+        self.tag_combo.setCurrentText("")
+
+    def _pick_color(self) -> None:
+        item = self.list.currentItem()
+        if item is None:
+            return
+        entry = item.data(Qt.ItemDataRole.UserRole)
+        color = QColorDialog.getColor(QColor(entry["color"]), self, f"Colore di {entry['tag']}")
+        if color.isValid():
+            entry["color"] = color.name()
+            item.setData(Qt.ItemDataRole.UserRole, entry)
+            self._refresh_item(item)
+
+    def _move(self, delta: int) -> None:
+        row = self.list.currentRow()
+        target = row + delta
+        if row < 0 or not 0 <= target < self.list.count():
+            return
+        item = self.list.takeItem(row)
+        self.list.insertItem(target, item)
+        self.list.setCurrentRow(target)
+
+    def _remove(self) -> None:
+        row = self.list.currentRow()
+        if row >= 0:
+            self.list.takeItem(row)
+
+    def value(self) -> list[dict[str, str]]:
+        return [dict(self.list.item(i).data(Qt.ItemDataRole.UserRole)) for i in range(self.list.count())]
+
+
 class _PropField:
     """Campo del modulo per una `PropDef`; `value()` restituisce (presente, valore) o solleva ValueError."""
 
-    def __init__(self, definition: PropDef, current: Any, present: bool) -> None:
+    def __init__(
+        self,
+        definition: PropDef,
+        current: Any,
+        present: bool,
+        registry: TagRegistry,
+        base_dir: Path,
+        pages: dict[str, str] | None = None,
+    ) -> None:
         self.definition = definition
         kind = definition.kind
         default = definition.default
         shown = current if present else default
+        if default is None:
+            placeholder = definition.help or "automatico"
+        else:
+            placeholder = str(default).lower() if isinstance(default, bool) else str(default)
         if kind == "bool":
             self.editor: QWidget = QCheckBox()
             self.editor.setChecked(bool(shown))
@@ -184,17 +366,37 @@ class _PropField:
             if text and self.editor.findText(text) < 0:
                 self.editor.addItem(text)
             self.editor.setCurrentText(text)
+        elif kind == "page":
+            self.editor = QComboBox()
+            self.editor.addItem("(nessuna)", "")
+            for page_id, title in (pages or {}).items():
+                self.editor.addItem(f"{title}  ({page_id})", page_id)
+            target = str(shown or "")
+            if target and self.editor.findData(target) < 0:
+                self.editor.addItem(f"{target}  (inesistente)", target)
+            self.editor.setCurrentIndex(max(0, self.editor.findData(target)))
         elif kind == "color":
-            self.editor = _ColorEdit(str(current) if present else "", default)
+            self.editor = _ColorEdit(str(current) if present and current else "", default)
+        elif kind == "text":
+            self.editor = QPlainTextEdit(str(current) if present and current is not None else "")
+            self.editor.setPlaceholderText(placeholder)
+            self.editor.setFixedHeight(70)
+        elif kind == "font":
+            self.editor = QComboBox()
+            self.editor.setEditable(True)
+            self.editor.addItem("")
+            self.editor.addItems(QFontDatabase.families())
+            self.editor.setCurrentText(str(current) if present and current else "")
+            self.editor.lineEdit().setPlaceholderText(placeholder)
+        elif kind == "file":
+            self.editor = _FileEdit(str(current) if present and current else "", base_dir, placeholder)
+        elif kind == "series":
+            self.editor = _SeriesEdit(list(current or []) if present else [], registry)
         else:
             text = ""
             if present and current is not None:
                 text = yaml.safe_dump(current, default_flow_style=True).strip().removesuffix("...").strip() if kind == "literal" else str(current)
             self.editor = QLineEdit(text)
-            if default is None:
-                placeholder = definition.help or "automatico"
-            else:
-                placeholder = str(default).lower() if isinstance(default, bool) else str(default)
             self.editor.setPlaceholderText(placeholder)
         if definition.help:
             self.editor.setToolTip(definition.help)
@@ -206,9 +408,21 @@ class _PropField:
             value: Any = self.editor.isChecked()  # type: ignore[attr-defined]
         elif d.kind == "choice":
             value = self.editor.currentText()  # type: ignore[attr-defined]
+        elif d.kind == "page":
+            value = self.editor.currentData() or None  # type: ignore[attr-defined]
+            if value is None:
+                return False, None
+        elif d.kind == "series":
+            series = self.editor.value()  # type: ignore[attr-defined]
+            return (bool(series) or self._initially_present), series
         else:
-            text = self.editor.text().strip()  # type: ignore[attr-defined]
-            if not text:
+            if d.kind == "text":
+                text = self.editor.toPlainText()  # type: ignore[attr-defined]
+            elif d.kind == "font":
+                text = self.editor.currentText().strip()  # type: ignore[attr-defined]
+            else:
+                text = self.editor.text().strip()  # type: ignore[attr-defined]
+            if not text.strip():
                 return False, None
             if d.kind == "int":
                 try:
@@ -247,8 +461,13 @@ class PropertiesDialog(QDialog):
         taken_ids: set[str],
         canvas_size: tuple[int, int],
         parent: QWidget | None = None,
+        *,
+        base_dir: Path | None = None,
+        pages: dict[str, str] | None = None,
     ) -> None:
+        """`pages`: pagine del progetto (id -> titolo), per i pulsanti di navigazione."""
         super().__init__(parent)
+        self.base_dir = base_dir or Path.cwd()
         self.spec = spec
         self.registry = registry
         self.taken_ids = taken_ids
@@ -257,8 +476,13 @@ class PropertiesDialog(QDialog):
         title = self.cls.display_name if self.cls else spec.type
         self.setWindowTitle(f"Proprietà — {spec.id} ({title})")
         self.setMinimumWidth(420)
+        self.uses_tag = self.cls is None or self.cls.tag_kind != "none"
 
         root = QVBoxLayout(self)
+        columns = QHBoxLayout()
+        left = QVBoxLayout()
+        columns.addLayout(left)
+        root.addLayout(columns, 1)
 
         # generale
         general = QGroupBox("Generale")
@@ -267,15 +491,22 @@ class PropertiesDialog(QDialog):
         form.addRow("Id", self.id_edit)
         form.addRow("Tipo", QLabel(f"{title}  <span style='color:#8a949e'>({spec.type})</span>"))
         self.tag_combo = self._build_tag_combo(spec.tag)
-        form.addRow("Tag", self.tag_combo)
         self.tag_info = QLabel()
         self.tag_info.setWordWrap(True)
         self.tag_info.setTextFormat(Qt.TextFormat.RichText)
-        form.addRow("", self.tag_info)
+        if self.uses_tag:
+            form.addRow("Tag", self.tag_combo)
+            form.addRow("", self.tag_info)
         self.label_edit = QLineEdit(spec.label)
-        self.label_edit.setPlaceholderText("vuoto = nome del tag")
-        form.addRow("Etichetta", self.label_edit)
-        root.addWidget(general)
+        if self.cls is not None and self.cls.label_caption:
+            self.label_edit.setPlaceholderText(self.cls.label_placeholder)
+            label_caption = self.cls.label_caption
+        else:
+            self.label_edit.setPlaceholderText("vuoto = nome del tag" if self.uses_tag else "")
+            label_caption = "Titolo" if self.cls is not None and self.cls.tag_kind == "none" else "Etichetta"
+        if self.cls is None or self.cls.uses_label:
+            form.addRow(label_caption, self.label_edit)
+        left.addWidget(general)
 
         # geometria
         geometry = QGroupBox("Posizione e dimensioni")
@@ -293,7 +524,8 @@ class PropertiesDialog(QDialog):
             row.addWidget(b, 1)
         geo_form.addRow("Posizione", row1)
         geo_form.addRow("Dimensioni", row2)
-        root.addWidget(geometry)
+        left.addWidget(geometry)
+        left.addStretch(1)
 
         # proprietà specifiche
         self.fields: list[_PropField] = []
@@ -303,10 +535,18 @@ class PropertiesDialog(QDialog):
             props_form = QFormLayout(props_box)
             for definition in schema:
                 present = definition.key in spec.props
-                prop_field = _PropField(definition, spec.props.get(definition.key), present)
+                prop_field = _PropField(definition, spec.props.get(definition.key), present, registry, self.base_dir, pages)
                 self.fields.append(prop_field)
                 props_form.addRow(definition.label, prop_field.editor)
-            root.addWidget(props_box)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setWidget(props_box)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setMinimumWidth(max(400, props_box.sizeHint().width() + 24))
+            self.setMinimumWidth(820)
+            scroll.setMinimumHeight(min(props_box.sizeHint().height() + 4, 520))
+            columns.addWidget(scroll, 1)
 
         self.error_label = QLabel()
         self.error_label.setStyleSheet("color:#e74c3c;")
@@ -354,6 +594,8 @@ class PropertiesDialog(QDialog):
 
     # ---- tag ----
     def selected_tag_name(self) -> str | None:
+        if not self.uses_tag:
+            return None
         text = self.tag_combo.currentText().strip()
         return None if text in ("", NO_TAG) else text
 
@@ -414,6 +656,136 @@ class PropertiesDialog(QDialog):
             self.result_spec = self.build_spec()
         except ValueError as exc:
             self.error_label.setText(str(exc))
+            self.error_label.show()
+            return
+        super().accept()
+
+
+# ---- dialogo pagina -------------------------------------------------------------
+PAGE_PRESETS = ((800, 480), (1024, 600), (1024, 768), (1280, 800), (1366, 768), (1600, 900), (1920, 1080))
+
+
+class PageDialog(QDialog):
+    """Titolo, dimensioni in pixel e sfondo (colore e/o immagine) di una pagina.
+
+    Le dimensioni uguali a quelle del canvas del progetto non vengono salvate nella pagina,
+    così la pagina segue il canvas se questo cambia.
+    """
+
+    def __init__(
+        self,
+        page: PageSpec,
+        canvas: CanvasSpec,
+        base_dir: Path,
+        parent: QWidget | None = None,
+        *,
+        new: bool = False,
+    ) -> None:
+        super().__init__(parent)
+        self.page = page
+        self.canvas = canvas
+        self.setWindowTitle("Nuova pagina" if new else f"Proprietà pagina — {page.title}")
+        self.setMinimumWidth(460)
+        form = QFormLayout(self)
+        self.title_edit = QLineEdit(page.title)
+        self.title_edit.selectAll()
+        form.addRow("Titolo", self.title_edit)
+        if not new:
+            id_label = QLabel(f"<span style='color:#8a949e'>{page.id}</span>")
+            id_label.setToolTip("Identificativo usato dai pulsanti di navigazione: non cambia rinominando la pagina")
+            form.addRow("Id", id_label)
+
+        self.width_spin = QSpinBox()
+        self.height_spin = QSpinBox()
+        for spin, value in ((self.width_spin, page.width or canvas.width), (self.height_spin, page.height or canvas.height)):
+            spin.setRange(MIN_PAGE_SIZE, MAX_PAGE_SIZE)
+            spin.setSingleStep(10)
+            spin.setSuffix(" px")
+            spin.setValue(value)
+            spin.valueChanged.connect(self._update_size_info)
+        self.preset_combo = QComboBox()
+        self.preset_combo.addItem("Personalizzata", None)
+        self.preset_combo.addItem(f"Progetto ({canvas.width} × {canvas.height})", (canvas.width, canvas.height))
+        for w, h in PAGE_PRESETS:
+            self.preset_combo.addItem(f"{w} × {h}", (w, h))
+        self.preset_combo.activated.connect(self._apply_preset)
+        size_row = QHBoxLayout()
+        size_row.addWidget(QLabel("L"))
+        size_row.addWidget(self.width_spin, 1)
+        size_row.addWidget(QLabel("A"))
+        size_row.addWidget(self.height_spin, 1)
+        size_row.addWidget(self.preset_combo, 1)
+        form.addRow("Dimensioni", size_row)
+        self.size_info = QLabel()
+        self.size_info.setWordWrap(True)
+        form.addRow("", self.size_info)
+
+        self.color_edit = _ColorEdit(page.background or "", canvas.background)
+        self.color_edit.setToolTip("vuoto = colore del canvas del progetto")
+        form.addRow("Colore di sfondo", self.color_edit)
+        self.image_edit = _FileEdit(page.background_image or "", base_dir)
+        form.addRow("Immagine di sfondo", self.image_edit)
+        self.fit_combo = QComboBox()
+        self.fit_combo.addItems(PAGE_FITS)
+        self.fit_combo.setCurrentText(page.background_fit)
+        form.addRow("Adattamento", self.fit_combo)
+        self.error_label = QLabel()
+        self.error_label.setStyleSheet("color:#e74c3c;")
+        self.error_label.hide()
+        form.addRow(self.error_label)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        self._update_size_info()
+
+    def _apply_preset(self, index: int) -> None:
+        size = self.preset_combo.itemData(index)
+        if size:
+            self.width_spin.setValue(size[0])
+            self.height_spin.setValue(size[1])
+
+    def _update_size_info(self) -> None:
+        size = (self.width_spin.value(), self.height_spin.value())
+        index = next((i for i in range(1, self.preset_combo.count()) if self.preset_combo.itemData(i) == size), 0)
+        self.preset_combo.setCurrentIndex(index)
+        outside = self.widgets_outside()
+        if outside:
+            self.size_info.setStyleSheet("color:#f39c12;")
+            names = ", ".join(w.id for w in outside[:4]) + ("…" if len(outside) > 4 else "")
+            self.size_info.setText(f"{len(outside)} oggetti escono dai bordi ({names}): resteranno tagliati finché non li sposti")
+        else:
+            self.size_info.setStyleSheet("color:#8a949e;")
+            self.size_info.setText("Pagine più grandi della finestra si scorrono con le barre laterali")
+
+    def widgets_outside(self) -> list[WidgetSpec]:
+        w, h = self.width_spin.value(), self.height_spin.value()
+        return [spec for spec in self.page.widgets if spec.x + spec.width > w or spec.y + spec.height > h]
+
+    def chosen_size(self) -> tuple[int | None, int | None]:
+        """Dimensioni da salvare: None dove coincidono con il canvas del progetto."""
+        w, h = self.width_spin.value(), self.height_spin.value()
+        return (None if w == self.canvas.width else w), (None if h == self.canvas.height else h)
+
+    def apply(self) -> bool:
+        """Scrive i valori nella pagina; restituisce True se qualcosa è cambiato."""
+        title = self.title_edit.text().strip()
+        color = self.color_edit.text()
+        if not title:
+            raise ValueError("Il titolo non può essere vuoto")
+        if color and not QColor(color).isValid():
+            raise ValueError(f"Colore {color!r} non valido")
+        width, height = self.chosen_size()
+        values = (title, color or None, self.image_edit.text() or None, self.fit_combo.currentText(), width, height)
+        page = self.page
+        changed = values != (page.title, page.background, page.background_image, page.background_fit, page.width, page.height)
+        page.title, page.background, page.background_image, page.background_fit, page.width, page.height = values
+        return changed
+
+    def accept(self) -> None:
+        title, color = self.title_edit.text().strip(), self.color_edit.text()
+        if not title or (color and not QColor(color).isValid()):
+            self.error_label.setText("Titolo vuoto" if not title else f"Colore {color!r} non valido")
             self.error_label.show()
             return
         super().accept()

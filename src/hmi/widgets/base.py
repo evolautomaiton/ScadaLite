@@ -9,6 +9,7 @@ sono gestiti qui.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
 from PySide6.QtCore import QLocale, QPoint, QRect, Qt, Signal
@@ -33,7 +34,9 @@ WIDGET_TYPES: dict[str, type["HmiWidget"]] = {}
 class PropDef:
     """Descrizione di una proprietà di `props`, usata dall'editor per costruire il modulo.
 
-    kind: str | int | float | bool | color | choice | literal (valore JSON/YAML: true, 12, "testo")
+    kind: str | text (più righe) | int | float | bool | color | choice | font | file (immagine)
+          | series (elenco di tag con colore) | literal (valore JSON/YAML: true, 12, "testo")
+          | page (id di una pagina del progetto)
     default: valore applicato dal widget quando la chiave manca; None = calcolato (es. dal tag).
     """
 
@@ -53,10 +56,18 @@ def register_widget(cls: W) -> W:
     return cls
 
 
-def create_widget(spec: WidgetSpec, bus: TagBus, registry: TagRegistry, parent: QWidget | None = None) -> "HmiWidget":
+def create_widget(
+    spec: WidgetSpec,
+    bus: TagBus,
+    registry: TagRegistry,
+    parent: QWidget | None = None,
+    *,
+    base_dir: Path | None = None,
+) -> "HmiWidget":
+    """`base_dir`: cartella del progetto, per risolvere i percorsi relativi (immagini)."""
     cls = WIDGET_TYPES.get(spec.type, UnknownWidget)
     tag = registry.get(spec.tag) if spec.tag and spec.tag in registry else None
-    return cls(spec, bus, tag, parent)
+    return cls(spec, bus, tag, parent, registry=registry, base_dir=base_dir)
 
 
 def format_number(value: Any, decimals: int) -> str:
@@ -74,19 +85,34 @@ class HmiWidget(QWidget):
     default_size: ClassVar[tuple[int, int]] = (160, 50)
     default_props: ClassVar[dict[str, Any]] = {}       # props di un widget appena creato dalla palette
     props_schema: ClassVar[tuple[PropDef, ...]] = ()
-    tag_kind: ClassVar[str] = "any"                     # any | bool | numeric: tipo di tag atteso
+    tag_kind: ClassVar[str] = "any"                     # any | bool | numeric | none (nessun tag)
     needs_writable: ClassVar[bool] = False
+    uses_label: ClassVar[bool] = True                   # False: il campo Etichetta non serve
+    label_caption: ClassVar[str] = ""                   # nome del campo Etichetta nell'editor ("" = automatico)
+    label_placeholder: ClassVar[str] = ""
+    passive: ClassVar[bool] = False                     # True: in esercizio i click passano agli oggetti sotto
 
     geometry_edited = Signal(object)
     selected = Signal(object)                           # click in modalità modifica
     properties_requested = Signal(object)               # doppio click in modalità modifica
     context_requested = Signal(object, QPoint)          # tasto destro in modalità modifica (pos. globale)
 
-    def __init__(self, spec: WidgetSpec, bus: TagBus, tag: TagDefinition | None, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        spec: WidgetSpec,
+        bus: TagBus,
+        tag: TagDefinition | None,
+        parent: QWidget | None = None,
+        *,
+        registry: TagRegistry | None = None,
+        base_dir: Path | None = None,
+    ) -> None:
         super().__init__(parent)
         self.spec = spec
         self.bus = bus
         self.tag = tag
+        self.registry = registry
+        self.base_dir = base_dir or Path.cwd()
         self.value: TagValue | None = None
         self.edit_mode = False
         self.is_selected = False
@@ -103,6 +129,8 @@ class HmiWidget(QWidget):
         self._overlay = _EditOverlay(self)
         self._overlay.hide()
 
+        if self.passive:
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         if spec.tag and tag is not None:
             bus.subscribe(spec.tag, self._on_tag_value)
         self._refresh_quality()
@@ -113,6 +141,10 @@ class HmiWidget(QWidget):
 
     def on_value(self, value: TagValue) -> None:
         """Aggiorna la visualizzazione con un nuovo valore."""
+
+    def config_problem(self) -> str:
+        """Problema di configurazione da segnalare con il badge (es. file mancante); "" se nessuno."""
+        return ""
 
     # ---- utilità per le sottoclassi ---------------------------------------
     def prop(self, key: str, default: Any = None) -> Any:
@@ -158,6 +190,7 @@ class HmiWidget(QWidget):
             problem = f"qualità {self.value.quality.value}" + (f": {self.value.status}" if self.value.status else "")
         else:
             problem = ""
+        problem = "\n".join(p for p in (problem, self.config_problem()) if p)
         self._badge.setVisible(bool(problem))
         self._badge.setToolTip(problem)
         self._badge.raise_()
@@ -171,6 +204,8 @@ class HmiWidget(QWidget):
     # ---- modalità modifica ------------------------------------------------
     def set_edit_mode(self, enabled: bool, grid: int = 10) -> None:
         self.edit_mode = enabled
+        if self.passive:
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not enabled)
         self._overlay.grid = max(1, grid)
         self._overlay.setVisible(enabled)
         self._overlay.raise_()
@@ -183,7 +218,7 @@ class HmiWidget(QWidget):
     @classmethod
     def tag_problem(cls, tag: TagDefinition | None) -> str:
         """Motivo per cui `tag` non è adatto a questo tipo di widget ("" se va bene)."""
-        if tag is None:
+        if tag is None or cls.tag_kind == "none":
             return ""
         if cls.tag_kind == "bool" and not tag.data_type.is_bool:
             return f"{cls.display_name or cls.type_name} si aspetta un tag Bool, {tag.name} è {tag.data_type.value}"
