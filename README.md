@@ -23,14 +23,21 @@ indipendenti e comunicano solo attraverso l'interfaccia `TagSource`.
 ```
 config/
   plant.yaml           configurazione impianto (una sezione per sottosistema)
-  tags.csv             tabella tag: name, node_id, data_type, writable, description (+ colonne libere)
+  connections.yaml     connessioni ai PLC (una per PLC/driver)
+  tags.csv             tabella tag: indirizzo, tipo, connessione, polling, registrazione, allarmi
   hmi_project.json     pagine e widget dell'HMI
+  images/              immagini/SVG usate dal progetto HMI (percorsi relativi)
 sql/bootstrap.sql      creazione database/utente/tabella per il DBA
+windows/               installazione su Windows: build.sh prepara la cartella, script .bat/.ps1
 src/
   scada_core/          core condiviso, nessuna dipendenza da Qt né da OPC UA
     models.py          DataType, TagDefinition, TagValue (timestamp UTC), Quality, coerce_value
     interfaces.py      TagSource (ABC) + BaseTagSource (subscriber, cache, validazione scritture)
-    registry.py        TagRegistry da CSV/XLSX
+    registry.py        TagRegistry: lettura/scrittura CSV/XLSX, validazione delle righe
+    connections.py     connessioni e driver (campi, validazione indirizzi, prova di connessione)
+    multi_source.py    MultiTagSource: una sorgente per connessione, instradamento dei tag
+    tag_config.py      tabella tag + connessioni come configurazione modificabile
+    alarms.py          AlarmEngine: allarmi Bool e soglie con isteresi, riconoscimento
     config.py          YAML/JSON con ${VAR:-default} e percorsi relativi
     sources.py         factory/plugin delle sorgenti ("opcua", "mock", ...)
     simulation.py      generatori simulati condivisi (mock e PLC simulato)
@@ -38,9 +45,10 @@ src/
     logging_setup.py   loguru (+ intercettazione del logging di asyncua/aiomysql)
   plc_daemon/          OpcUaTagSource, backoff, PLC simulato, CLI
   tag_logger/          politiche periodic/on_change, coda a lotti, MariaDBStore, migrazioni
-  hmi/                 TagBus, SourceBridge, finestra, widget
-    widgets/           button, led, numeric_display, numeric_input, bar_gauge
+  hmi/                 TagBus, SourceBridge, finestra, editor, editor dei tag, allarmi, trend, immagini
+    widgets/           button, led, numeric_display, numeric_input, bar_gauge, text, image, trend, page_button
 tests/                 pytest (core, OPC UA end-to-end, logger, HMI offscreen)
+  fixtures/            copia fissa della configurazione d'esempio usata dai test
 ```
 
 ## Installazione
@@ -50,10 +58,44 @@ Python 3.11+.
 ```bash
 python -m venv .venv
 # Windows:  .venv\Scripts\activate      Linux:  source .venv/bin/activate
-pip install -e ".[dev]"        # sviluppo (include PySide6 e pytest)
+pip install -e ".[dev]"        # sviluppo (include PySide6-Essentials e pytest)
 # pip install -e ".[hmi]"      # postazione operatore
 # pip install -e .             # solo daemon/logger su server headless
 ```
+
+## Avvio con lo script
+
+```bash
+./scada.sh start --demo     # PLC simulati (uno per connessione locale) + daemon/logger in dry-run + HMI
+./scada.sh start            # impianto reale: daemon + logger su MariaDB + HMI
+./scada.sh status           # processi, raggiungibilità di ogni connessione OPC UA e di MariaDB
+./scada.sh logs [daemon|hmi|sim]
+./scada.sh stop             # oppure restart [opzioni]
+```
+
+Altre opzioni: `--sim`, `--dry-run`, `--no-logger`, `--no-hmi`, `--edit`, `-c FILE` (`./scada.sh` senza argomenti
+mostra l'aiuto). I componenti già attivi, anche se avviati a mano, non vengono duplicati; l'output
+di ciascuno è in `logs/<componente>.console.log`.
+
+## Installazione su Windows
+
+```bash
+windows/build.sh            # crea dist/scada-lite-windows/ e dist/scada-lite-windows.zip
+```
+
+La cartella contiene l'installer di Python 3.12, scada-lite e tutte le dipendenze per Windows
+64 bit (installazione senza Internet), la configurazione attuale di `config/` e gli script:
+
+- `installa.bat` crea `.venv` e i collegamenti (desktop e menu Start > SCADA), senza diritti di
+  amministratore. Con `-AvvioAutomatico` avvia SCADA all'accesso dell'utente.
+- `scada.bat start|stop|status|logs` fa lo stesso lavoro di `scada.sh`. Le variabili d'ambiente
+  (endpoint dei PLC, credenziali del DB) vanno in `config\ambiente.env`.
+- `disinstalla.bat` toglie i collegamenti e l'avvio automatico.
+
+Su Windows i processi in background non ricevono segnali: `scada stop` crea `run\<componente>.stop`
+(variabile `SCADA_STOP_FILE`), così daemon e logger si fermano in modo ordinato e svuotano la coda.
+Opzioni del build: `--online` (pacchetti scaricati da Internet durante l'installazione),
+`--no-python`, `--no-zip`, `--config CARTELLA`. Istruzioni per l'utente: `windows/LEGGIMI.txt`.
 
 ## Avvio rapido senza PLC
 
@@ -81,37 +123,67 @@ python -m hmi -c config/plant.yaml                           # terminale 3: HMI 
 | `python -m plc_daemon run [--no-logger] [--dry-run] [--watch]` | connessione al PLC e, se `logger.enabled`, registrazione su DB nello stesso processo |
 | `python -m plc_daemon read Tank_Level Motor_Running` | lettura puntuale (messa in servizio) |
 | `python -m plc_daemon write Speed_Setpoint 1200` | scrittura (solo tag `writable`) |
-| `python -m plc_daemon list` | elenco dei tag configurati |
-| `python -m plc_daemon.simulator` | PLC simulato OPC UA |
+| `python -m plc_daemon list` | elenco dei tag configurati (con connessione e allarmi) |
+| `python -m plc_daemon.simulator` | PLC simulati OPC UA: uno per ogni connessione con endpoint locale |
 | `python -m tag_logger [--dry-run]` | logger standalone |
 | `python -m hmi [--project file] [--edit]` | HMI |
 
-Tutti accettano `-c <config>` e `--source opcua|mock`. Dopo `pip install` esistono anche
+Tutti accettano `-c <config>`; `--source opcua|mock` usa un unico driver per tutti i tag
+invece delle connessioni di `connections.yaml`. Dopo `pip install` esistono anche
 gli eseguibili `scada-daemon`, `scada-logger`, `scada-hmi`, `scada-opcua-sim`.
 
 ## Configurazione
 
-Tutto in `config/plant.yaml` (commentato). Le credenziali si passano con variabili
-d'ambiente: `PLC_ENDPOINT`, `PLC_USER`, `PLC_PASSWORD`, `DB_HOST`, `DB_USER`, `DB_PASSWORD`.
+Tre file in `config/`: `plant.yaml` (commentato: logger, DB, impostazioni comuni dei driver,
+HMI, simulazione), `connections.yaml` (i PLC) e la tabella tag. Le ultime due si gestiscono anche
+dall'HMI (**Modifica → Tag e connessioni…**). Le credenziali si passano con variabili
+d'ambiente: `PLC_ENDPOINT`, `PLC2_ENDPOINT`, `PLC_USER`, `PLC_PASSWORD`, `DB_HOST`, `DB_USER`, `DB_PASSWORD`.
+
+### Connessioni (`connections.yaml`)
+
+Una voce per PLC (o driver), con `name`, `driver` (`opcua`, `mock`), `description` e le
+impostazioni del driver: per OPC UA `endpoint`, `poll_ms` (intervallo di aggiornamento della
+connessione), `username`, `password`, `timeout_s`, `security_policy`. Ciò che non è indicato
+viene dalla sezione `opcua` di `plant.yaml` (certificati, riconnessione...). Ogni connessione ha
+la propria sessione e riconnessione: un PLC spento non ferma gli altri. Se il file non esiste vale
+la configurazione storica (una connessione `plc` con la sezione `opcua`).
+
+Un nuovo driver (es. Modbus TCP) si aggiunge con `register_connection_driver()` (sorgente) e
+`register_driver()` (campi e validazione degli indirizzi per l'editor).
 
 ### Tabella tag (`tags.csv` / `tags.xlsx`)
 
 | colonna | obbl. | note |
 |---|---|---|
-| `name` | sì | univoco, usato da logger e HMI |
-| `node_id` | sì | es. `ns=3;s="DB_HMI"."Motor_Start"` (in CSV le virgolette si raddoppiano) |
+| `name` | sì | univoco, senza spazi, usato da logger e HMI |
+| `connection` | no | connessione del tag; vuota = la prima di `connections.yaml` |
+| `node_id` (o `address`) | sì | indirizzo nel PLC, es. `ns=3;s="DB_HMI"."Motor_Start"` (in CSV le virgolette si raddoppiano) |
 | `data_type` | sì | nomi Siemens (`Bool`, `Int`, `DInt`, `Real`, `LReal`, `Word`...) o OPC UA (`Int16`, `Float`...) |
 | `writable` | no | `true/false/sì/no/1/0/x`; default false |
-| `description` | no | |
-| altre | no | conservate in `TagDefinition.extra` (es. `unit`, mostrata dai widget numerici) |
+| `description`, `unit` | no | |
+| `poll_ms` | no | aggiornamento del singolo tag (una subscription OPC UA per intervallo); vuoto = quello della connessione |
+| `log` | no | registrazione: `off`, `on_change`, `periodic`; vuoto = regole del logger in `plant.yaml` |
+| `log_interval_s` / `log_deadband` | no | intervallo per `periodic` / variazione minima per `on_change` |
+| `alarm_on` | no | tag Bool: allarme quando vale `true` (o `false`) |
+| `alarm_low` / `alarm_high` | no | tag numerici: soglie di allarme di minimo / massimo |
+| `alarm_deadband` | no | isteresi di rientro delle soglie |
+| `alarm_text` | no | testo dell'allarme (vuoto = descrizione) |
+| altre | no | conservate (e riscritte al salvataggio) in `TagDefinition.extra` |
 
 Il separatore `,` o `;` (Excel in italiano) viene riconosciuto in automatico. Gli errori
-vengono riportati tutti insieme, con il numero di riga.
+vengono riportati tutti insieme, con il numero di riga. Al salvataggio dall'HMI la versione
+precedente resta in `tags.csv.bak`.
+
+Il daemon controlla ogni 2 s tabella tag e `connections.yaml`: se cambiano li ricarica da solo
+(connessioni e logger compresi). Una configurazione non valida viene segnalata nel log e resta
+in uso la precedente.
 
 ### Logger
 
-Per ogni tag: `mode: periodic` + `interval_s`, oppure `mode: on_change` + `deadband` facoltativa;
-`enabled: false` lo disattiva. `include_all: true` registra anche i tag non elencati con i `defaults`.
+Le regole per tag vengono dalle colonne `log*` della tabella. In `plant.yaml`, `logger.tags`
+le può ancora sovrascrivere (`mode: periodic` + `interval_s`, oppure `mode: on_change` +
+`deadband`; `enabled: false` disattiva) e l'editor lo segnala. `include_all: true` registra anche
+i tag senza regola, con i `defaults`.
 
 Tabella `tag_log`: `tag_name, value (DOUBLE: numeri e bool 0/1), value_text (stringhe), quality,
 timestamp_utc DATETIME(6)`. Il timestamp è sempre UTC (sessione DB forzata a `+00:00`); la
@@ -138,6 +210,50 @@ modifica le scritture sono bloccate.
   Un campo vuoto significa "valore predefinito". I tag nuovi vengono sottoscritti subito.
 - Oggetto selezionato: frecce per spostarlo di un passo di griglia (Shift = 1 px),
   Ctrl+D duplica, Canc elimina, Esc deseleziona; dal tasto destro anche primo piano/sfondo.
+- **Barra strumenti** (visibile solo in modifica): nuova/proprietà/elimina pagina, proprietà,
+  duplica ed elimina dell'oggetto selezionato, salva. Gli stessi comandi sono nei menu.
+- **Pagine** (menu *Pagina*): *Nuova pagina…* (Ctrl+T) la inserisce dopo quella corrente con
+  le stesse dimensioni; *Sposta a sinistra/destra* (o trascinando la scheda); *Elimina pagina…*
+  avvisa se dei pulsanti pagina la usano. L'id della pagina è ricavato dal titolo alla
+  creazione e non cambia rinominandola, così i pulsanti che la richiamano restano validi.
+- **Tag e connessioni** (Ctrl+Maiusc+T, menu Modifica o barra strumenti): elenco dei tag con
+  ricerca e filtro per connessione; per ogni tag nome, connessione, indirizzo (con composizione
+  guidata `S7…` da DB e variabile), tipo, scrivibilità, polling, registrazione e allarme. Nuovo,
+  duplica, elimina (con avviso se il tag è usato nelle pagine), **importa** da CSV/Excel (unisci o
+  sostituisci) ed **esporta**. Nella scheda Connessioni si aggiungono PLC e si prova la connessione.
+  "Salva e applica" valida tutto (nomi, indirizzi secondo il driver, soglie), salva, ricarica
+  l'HMI senza riavvio e aggiorna nelle pagine i tag rinominati.
+- **Proprietà pagina** (Ctrl+P, menu Pagina o tasto destro su un punto vuoto): titolo,
+  **dimensioni in pixel** (con formati comuni 800×480 … 1920×1080; avviso se degli oggetti
+  escono dai bordi), colore e immagine di sfondo con adattamento (`cover`, `contain`,
+  `stretch`, `center`, `tile`). Una pagina senza `width`/`height` usa quelle di `canvas`;
+  le pagine più grandi della finestra si scorrono.
+
+Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico e barra:
+
+| Oggetto | Uso |
+|---|---|
+| **Testo** | testo su più righe con carattere, dimensione, grassetto/corsivo/sottolineato, colori, sfondo, bordo, allineamento. Se collegato a un tag, `{value}` e `{unit}` mostrano il valore (es. `Livello {value} {unit}`). |
+| **Immagine** | SVG, PNG, JPG… con adattamento e opacità. Portata sullo sfondo fa da sinottico; sopra un'immagine si possono mettere testi e comandi. |
+| **Pulsante pagina** | apre la pagina scelta (elenco delle pagine del progetto). Testo vuoto = titolo della pagina; sulla sua stessa pagina di destinazione prende il "colore pagina attiva", così una barra di navigazione copiata su ogni pagina indica dove ci si trova. |
+| **Trend** | una o più serie (tag e colore), intervallo scelto dall'operatore (1 min … 24 h), cursore con ora e valori sotto il mouse, linee interrotte quando la qualità non è GOOD, tag booleani a gradino. |
+
+Testo e immagini in esercizio non intercettano i click: i comandi sottostanti restano utilizzabili.
+I file scelti fuori dalla cartella del progetto possono essere copiati in `config/images/`, così
+il progetto resta trasferibile; nel JSON i percorsi sono relativi alla cartella del progetto.
+
+**Storico dei trend.** All'apertura un trend mostra i valori ricevuti dall'avvio dell'HMI
+(fino a 20 000 campioni per tag) e chiede a MariaDB i dati più vecchi della tabella `tag_log`,
+in un thread separato. Oltre ~1200 punti per serie i dati vengono mediati per intervalli di
+tempo. Sono disponibili solo i tag registrati dal logger. Se il database non è raggiungibile il
+trend mostra "storico non disponibile" e continua in tempo reale. Configurazione: `hmi.history`
+e `hmi.database` in `plant.yaml` (credenziali della sezione `mariadb`, sovrascrivibili).
+
+**Allarmi.** L'HMI valuta gli allarmi della tabella tag: un nuovo allarme apre il pannello
+*Allarmi* in basso (anche da Visualizza → Allarmi, F8, o dal contatore nella barra di stato), con
+gli allarmi attivi e quelli rientrati da riconoscere, il pulsante *Riconosci* e lo storico della
+sessione. Le soglie numeriche usano l'isteresi `alarm_deadband`. Nella barra di stato c'è anche
+lo stato di ogni connessione.
 
 Un widget con tag in qualità non GOOD (PLC scollegato, nodo inesistente) è mostrato in grigio
 con un badge `!`; il tooltip ne spiega il motivo.
@@ -173,7 +289,7 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 96 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 163 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
@@ -185,5 +301,11 @@ dei tag non scrivibili, subscription, tag inesistenti e riconnessione dopo il ri
 - HMI, daemon e logger condividono i dati *in-process*: l'HMI apre una propria connessione OPC UA
   al PLC (l'S7-1500 regge più sessioni). Un'IPC tra processi (es. un daemon che ridistribuisce
   i valori) si può aggiungere come nuova `TagSource` senza toccare HMI e logger.
-- L'editor non ha annulla/ripristina né selezione multipla; pagine e canvas si modificano ancora nel JSON.
+- L'editor non ha annulla/ripristina né selezione multipla.
+- Gli allarmi sono valutati dall'HMI e lo storico allarmi vale per la sessione: non sono ancora
+  registrati su DB dal daemon, né riconosciuti in modo condiviso tra più postazioni.
+- Driver disponibili: OPC UA e simulato. Nell'editor dei tag non c'è ancora la navigazione
+  dello spazio dei nomi OPC UA del PLC (gli indirizzi si scrivono, si compongono con `S7…` o si
+  importano da Excel); le modifiche multiple si fanno con esporta → Excel → importa.
+- Il trend non ha zoom né scorrimento nel passato oltre l'intervallo scelto, né esportazione dei dati.
 - La scrittura da HMI non ha autenticazione operatore né audit su DB (le scritture vanno nel log applicativo).

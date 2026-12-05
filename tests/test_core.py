@@ -114,3 +114,50 @@ def test_config_resolves_relative_paths(config):
 
 def test_config_example_loads(config):
     assert config.section("opcua")["endpoint"].startswith("opc.tcp://")
+
+
+async def test_stop_file_stops_service(tmp_path, monkeypatch):
+    import asyncio
+
+    from scada_core import runtime
+
+    monkeypatch.setattr(runtime, "STOP_FILE_POLL_S", 0.02)
+    stop_file = tmp_path / "daemon.stop"
+    stop_file.write_text("")  # file rimasto da un arresto precedente: non deve fermare subito
+    stop = asyncio.Event()
+    watcher = asyncio.create_task(runtime.watch_stop_file(stop, stop_file))
+    await asyncio.sleep(0.1)
+    assert not stop.is_set() and not stop_file.exists()
+    stop_file.write_text("")
+    await asyncio.wait_for(stop.wait(), 2)
+    assert not stop_file.exists()
+    await watcher
+
+
+def test_replace_file_retries_when_locked(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from scada_core import config as config_module
+
+    monkeypatch.setattr(config_module, "REPLACE_RETRY_S", 0)
+    target, tmp = tmp_path / "tags.csv", tmp_path / "tags.csv.tmp"
+    target.write_text("vecchio")
+    tmp.write_text("nuovo")
+    real_replace, calls = Path.replace, []
+
+    def flaky(self, other):  # come Windows quando un altro processo ha il file aperto
+        calls.append(self)
+        if len(calls) < 3:
+            raise PermissionError("in uso")
+        return real_replace(self, other)
+
+    monkeypatch.setattr(Path, "replace", flaky)
+    config_module.replace_file(tmp, target)
+    assert target.read_text() == "nuovo" and len(calls) == 3
+
+    tmp.write_text("altro")
+    calls.clear()
+    monkeypatch.setattr(Path, "replace", lambda self, other: (_ for _ in ()).throw(PermissionError("in uso")))
+    with pytest.raises(PermissionError, match="file in uso"):
+        config_module.replace_file(tmp, target)
+    assert not tmp.exists() and target.read_text() == "nuovo"

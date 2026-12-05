@@ -1,0 +1,194 @@
+# Installazione di scada-lite su Windows (utente corrente, nessun diritto di amministratore).
+#
+#   installa.bat                     installa o aggiorna: Python, ambiente .venv, collegamenti
+#   installa.bat -AvvioAutomatico    in più avvia SCADA all'accesso dell'utente (cartella Esecuzione automatica)
+#   installa.bat -Online             scarica i pacchetti da Internet invece di usare la cartella pacchetti
+#   installa.bat -Rimuovi            toglie collegamenti e avvio automatico (la cartella resta)
+#
+# La cartella può stare dove si vuole (es. C:\SCADA): i collegamenti puntano a questa posizione,
+# quindi se la si sposta basta rilanciare installa.bat.
+
+param(
+    [switch]$AvvioAutomatico,
+    [switch]$Online,
+    [switch]$Rimuovi
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 2.0
+
+$Root = Split-Path -Parent $PSScriptRoot
+Set-Location $Root
+$PythonVersion = '3.12'
+$VenvDir = Join-Path $Root '.venv'
+$Py = Join-Path $VenvDir 'Scripts\python.exe'
+$Packages = Join-Path $Root 'pacchetti'
+$StartupLink = Join-Path ([Environment]::GetFolderPath('Startup')) 'SCADA.lnk'
+$MenuDir = Join-Path ([Environment]::GetFolderPath('Programs')) 'SCADA'
+$Desktop = [Environment]::GetFolderPath('Desktop')
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+
+function Step([string]$Text) { Write-Host ''; Write-Host "== $Text" -ForegroundColor Cyan }
+function Info([string]$Text) { Write-Host "   $Text" }
+function Fail([string]$Text) { Write-Host "   ERRORE: $Text" -ForegroundColor Red; exit 1 }
+
+# Windows PowerShell 5.1 trasforma in errore ciò che un programma scrive su stderr quando è
+# reindirizzato (2>$null): con ErrorActionPreference = Stop si interromperebbe lo script.
+function Invoke-Quiet([string]$Exe, [string[]]$Arguments) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Exe @Arguments 2>$null } catch { } finally { $ErrorActionPreference = $previous }
+}
+
+function Invoke-Checked([string]$Exe, [string[]]$Arguments) {
+    & $Exe @Arguments
+    if ($LASTEXITCODE -ne 0) { Fail "comando non riuscito ($LASTEXITCODE): $Exe $($Arguments -join ' ')" }
+}
+
+# ---- Python ------------------------------------------------------------------------------
+function Find-Python {
+    $candidates = @()
+    $launcher = Get-Command py.exe -ErrorAction SilentlyContinue
+    if ($launcher) {
+        $path = Invoke-Quiet $launcher.Source @("-$PythonVersion", '-c', 'import sys; print(sys.executable)')
+        if ($LASTEXITCODE -eq 0 -and $path) { $candidates += "$(@($path)[0])".Trim() }
+    }
+    $short = $PythonVersion.Replace('.', '')
+    $candidates += @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python$short\python.exe"),
+        (Join-Path $env:ProgramFiles "Python$short\python.exe")
+    )
+    foreach ($candidate in $candidates) {
+        if ($candidate -and (Test-Path $candidate)) { return $candidate }
+    }
+    return $null
+}
+
+function Install-Python {
+    $installer = Get-ChildItem -Path (Join-Path $Root 'python') -Filter "python-$PythonVersion*-amd64.exe" -ErrorAction SilentlyContinue |
+        Sort-Object Name | Select-Object -Last 1
+    if (-not $installer) {
+        Fail "Python $PythonVersion non trovato e installer assente nella cartella python. Installa Python $PythonVersion (64 bit) da https://www.python.org/downloads/windows/ e rilancia."
+    }
+    Info "installazione di $($installer.Name) per l'utente corrente (qualche minuto)..."
+    $process = Start-Process -FilePath $installer.FullName -Wait -PassThru -ArgumentList @(
+        '/quiet', 'InstallAllUsers=0', 'PrependPath=0', 'Include_launcher=1', 'InstallLauncherAllUsers=0',
+        'Include_test=0', 'Include_doc=0', 'Shortcuts=0', 'AssociateFiles=0'
+    )
+    if ($process.ExitCode -ne 0) { Fail "installazione di Python non riuscita (codice $($process.ExitCode))" }
+}
+
+# ---- collegamenti ------------------------------------------------------------------------
+function New-Shortcut([string]$Path, [string]$Arguments, [string]$Description, [int]$WindowStyle, [string]$Icon = '') {
+    $shell = New-Object -ComObject WScript.Shell
+    $link = $shell.CreateShortcut($Path)
+    $link.TargetPath = Join-Path $Root 'scada.bat'
+    $link.Arguments = $Arguments
+    $link.WorkingDirectory = $Root
+    $link.Description = $Description
+    $link.WindowStyle = $WindowStyle   # 1 normale, 7 ridotta a icona
+    if ($Icon) { $link.IconLocation = $Icon }
+    $link.Save()
+}
+
+function Remove-Shortcuts {
+    Remove-Item -LiteralPath $MenuDir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $Desktop 'SCADA.lnk') -Force -ErrorAction SilentlyContinue
+}
+
+function Install-Shortcuts {
+    Remove-Shortcuts
+    New-Item -ItemType Directory -Force -Path $MenuDir | Out-Null
+    $icon = "$env:SystemRoot\System32\imageres.dll,"
+    New-Shortcut (Join-Path $Desktop 'SCADA.lnk') 'start' 'Avvia daemon, logger e HMI' 1 ($icon + '109')
+    New-Shortcut (Join-Path $MenuDir 'SCADA - Avvia.lnk') 'start' 'Avvia daemon, logger e HMI' 1 ($icon + '109')
+    New-Shortcut (Join-Path $MenuDir 'SCADA - Modifica pagine.lnk') 'start --edit' 'Avvia SCADA con l''HMI in modalità modifica' 1 ($icon + '109')
+    New-Shortcut (Join-Path $MenuDir 'SCADA - Demo (PLC simulato).lnk') 'start --demo' 'PLC simulato, nessun database' 1 ($icon + '109')
+    New-Shortcut (Join-Path $MenuDir 'SCADA - Arresta.lnk') 'stop' 'Ferma HMI, daemon e simulatore' 1 ($icon + '98')
+    New-Shortcut (Join-Path $MenuDir 'SCADA - Stato.lnk') 'status' 'Stato dei processi, PLC e database' 1
+    New-Shortcut (Join-Path $MenuDir 'SCADA - Log.lnk') 'logs' 'Log del daemon in tempo reale' 1
+    $shell = New-Object -ComObject WScript.Shell
+    $folder = $shell.CreateShortcut((Join-Path $MenuDir 'Cartella SCADA.lnk'))
+    $folder.TargetPath = $Root
+    $folder.Save()
+    Info "menu Start > SCADA e icona SCADA sul desktop"
+}
+
+function Remove-AutoStart {
+    if (Test-Path -LiteralPath $StartupLink) {
+        Remove-Item -LiteralPath $StartupLink -Force
+        Info 'avvio automatico rimosso'
+    }
+}
+
+function Install-AutoStart {
+    # il daemon riprova da solo a collegarsi se all'accesso la rete o il PLC non sono pronti
+    New-Shortcut $StartupLink 'start' 'Avvia scada-lite all''accesso' 7 ("$env:SystemRoot\System32\imageres.dll," + '109')
+    Info "avvio automatico all'accesso di $env:USERNAME (cartella Esecuzione automatica)"
+}
+
+# ---- main --------------------------------------------------------------------------------
+Write-Host "scada-lite - installazione in $Root" -ForegroundColor White
+
+if ($Rimuovi) {
+    Step 'Rimozione collegamenti e avvio automatico'
+    Remove-Shortcuts
+    Remove-AutoStart
+    Info "fatto. Per eliminare del tutto il programma ferma SCADA e cancella la cartella $Root"
+    exit 0
+}
+
+if ($Root -match '[\[\]]') { Fail 'il percorso della cartella non deve contenere parentesi quadre' }
+
+Step "Python $PythonVersion"
+$basePython = Find-Python
+if (-not $basePython) {
+    Install-Python
+    $basePython = Find-Python
+    if (-not $basePython) { Fail 'Python installato ma non trovato: riavvia il PC e rilancia installa.bat' }
+}
+Info $basePython
+
+Step 'Ambiente Python (.venv)'
+if ((Test-Path $Py) -and -not (Invoke-Quiet $Py @('-c', 'import sys; print(sys.version_info[:2] == (3, 12))') | Select-String 'True')) {
+    Info 'versione di Python cambiata: ricreo .venv'
+    Remove-Item -LiteralPath $VenvDir -Recurse -Force
+}
+if (-not (Test-Path $Py)) { Invoke-Checked $basePython @('-m', 'venv', $VenvDir) }
+Info $VenvDir
+
+Step 'Pacchetti'
+$wheel = Get-ChildItem -Path $Packages -Filter 'scada_lite-*.whl' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+if (-not $wheel) { Fail "pacchetto scada_lite-*.whl non trovato in $Packages" }
+$requirement = "$($wheel.FullName)[hmi]"
+$pipArgs = @('-m', 'pip', 'install', '--disable-pip-version-check', '--upgrade', '--force-reinstall', '--no-deps', $wheel.FullName)
+if ($Online) {
+    Info 'scaricamento da Internet...'
+    Invoke-Checked $Py @('-m', 'pip', 'install', '--disable-pip-version-check', '--upgrade', '--find-links', $Packages, $requirement)
+} else {
+    Info 'dalla cartella pacchetti (senza Internet)...'
+    Invoke-Checked $Py @('-m', 'pip', 'install', '--disable-pip-version-check', '--no-index', '--find-links', $Packages, $requirement)
+}
+# il pacchetto scada-lite si reinstalla sempre: la versione resta 0.1.0 anche quando il codice cambia
+Invoke-Checked $Py $pipArgs
+Invoke-Checked $Py @('-c', 'import hmi, plc_daemon, tag_logger; from PySide6 import QtWidgets, QtSvg; print(''   moduli verificati'')')
+
+Step 'Cartelle e configurazione'
+New-Item -ItemType Directory -Force -Path (Join-Path $Root 'logs'), (Join-Path $Root 'run'), (Join-Path $Root 'pki') | Out-Null
+$envFile = Join-Path $Root 'config\ambiente.env'
+if (-not (Test-Path $envFile)) {
+    Copy-Item (Join-Path $Root 'config\ambiente.env.esempio') $envFile
+    Info 'creato config\ambiente.env (indirizzi PLC e credenziali del database): da compilare'
+} else {
+    Info 'config\ambiente.env già presente: lasciato com''è'
+}
+
+Step 'Collegamenti'
+Install-Shortcuts
+if ($AvvioAutomatico) { Install-AutoStart }
+
+Write-Host ''
+Write-Host 'Installazione completata.' -ForegroundColor Green
+Write-Host '  - prova senza PLC:   menu Start > SCADA > "SCADA - Demo (PLC simulato)"'
+Write-Host '  - impianto reale:    compila config\ambiente.env e config\connections.yaml, poi icona SCADA'
+Write-Host '  - riga di comando:   scada.bat start | stop | status | logs'

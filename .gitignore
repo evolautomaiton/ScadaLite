@@ -6,3 +6,9 @@ logs/
 *.pem
 *.der
 config/*.local.yaml
+config/*.bak
+config/*.tmp
+dist/
+build/
+config/ambiente.env
+run/

@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Prepara la cartella di installazione per Windows (eseguire su Linux, dalla radice o da qui):
+#
+#   windows/build.sh [--online] [--no-python] [--no-zip] [--config CARTELLA] [DESTINAZIONE]
+#
+#   DESTINAZIONE   default: dist/scada-lite-windows (viene ricreata)
+#   --online       senza i pacchetti per Windows: installa.bat li scaricherà da Internet
+#   --no-python    senza l'installer di Python 3.12 (sul PC deve esserci già)
+#   --no-zip       non crea lo .zip accanto alla cartella
+#   --config DIR   configurazione da includere (default: config, cioè quella attuale)
+#
+# Contenuto: installa.bat, scada.bat, disinstalla.bat, LEGGIMI.txt, tools\, config\, sql\,
+# pacchetti\ (scada-lite + dipendenze per Windows 64 bit, Python 3.12), python\ (installer).
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HERE="$ROOT/windows"
+PY="$ROOT/.venv/bin/python"
+PYTHON_VERSION="3.12"
+PYTHON_INSTALLER="3.12.10"   # ultima 3.12 con installer per Windows
+OUT="$ROOT/dist/scada-lite-windows"
+CONFIG_SRC="$ROOT/config"
+online=0 with_python=1 with_zip=1
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --online) online=1 ;;
+        --no-python) with_python=0 ;;
+        --no-zip) with_zip=0 ;;
+        --config) CONFIG_SRC="$(cd "$2" && pwd)"; shift ;;
+        -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -*) echo "opzione sconosciuta: $1" >&2; exit 2 ;;
+        *) OUT="$(realpath -m "$1")" ;;
+    esac
+    shift
+done
+
+[[ -x "$PY" ]] || { echo "manca .venv: python -m venv .venv && .venv/bin/pip install -e '.[dev]'" >&2; exit 1; }
+case "$OUT" in "$ROOT"|"$ROOT/config"*|"$ROOT/src"*|/) echo "destinazione non valida: $OUT" >&2; exit 2 ;; esac
+
+echo "== cartella $OUT"
+rm -rf "$OUT"
+mkdir -p "$OUT/tools" "$OUT/pacchetti" "$OUT/sql"
+
+# Testi per Windows: fine riga CRLF; .ps1 e .txt con BOM UTF-8 (PowerShell 5.1 altrimenti
+# legge gli accenti come ANSI). I .bat restano ASCII.
+to_windows() {  # to_windows sorgente destinazione [bom]
+    "$PY" - "$1" "$2" "${3:-}" <<'PYEOF'
+import sys
+src, dst, bom = sys.argv[1], sys.argv[2], sys.argv[3] == "bom"
+text = open(src, encoding="utf-8-sig").read().replace("\r\n", "\n").replace("\n", "\r\n")
+with open(dst, "w", encoding="utf-8-sig" if bom else "utf-8", newline="") as handle:
+    handle.write(text)
+PYEOF
+}
+for f in installa.bat scada.bat disinstalla.bat; do
+    LC_ALL=C grep -q '[^[:print:][:space:]]' "$HERE/$f" && { echo "$f deve essere ASCII" >&2; exit 1; }
+    to_windows "$HERE/$f" "$OUT/$f"
+done
+to_windows "$HERE/LEGGIMI.txt" "$OUT/LEGGIMI.txt" bom
+for f in "$HERE"/tools/*.ps1; do to_windows "$f" "$OUT/tools/$(basename "$f")" bom; done
+cp "$HERE"/tools/*.py "$OUT/tools/"
+cp "$ROOT"/sql/*.sql "$OUT/sql/"
+
+echo "== configurazione da $CONFIG_SRC"
+mkdir -p "$OUT/config"
+(cd "$CONFIG_SRC" && find . -type f ! -name '*.bak' ! -name '*.tmp' ! -name '*.local.yaml' ! -name 'ambiente.env' \
+    -exec cp --parents {} "$OUT/config/" \;)
+to_windows "$HERE/ambiente.env.esempio" "$OUT/config/ambiente.env.esempio"
+
+echo "== pacchetto scada-lite"
+WHEEL_DIR="$(mktemp -d)"
+trap 'rm -rf "$WHEEL_DIR"' EXIT
+"$PY" -m pip wheel --quiet --no-deps --wheel-dir "$WHEEL_DIR" "$ROOT"
+cp "$WHEEL_DIR"/scada_lite-*.whl "$OUT/pacchetti/"
+WHEEL="$(ls "$OUT"/pacchetti/scada_lite-*.whl)"
+
+if (( ! online )); then
+    echo "== dipendenze per Windows 64 bit, Python $PYTHON_VERSION"
+    # stesse versioni dell'ambiente di sviluppo (quelle provate dai test)
+    "$PY" -m pip freeze --exclude-editable | grep -v '^#' >"$WHEEL_DIR/constraints.txt"
+    "$PY" -m pip download --quiet --disable-pip-version-check \
+        --only-binary=:all: --platform win_amd64 --python-version "$PYTHON_VERSION" --implementation cp \
+        --constraint "$WHEEL_DIR/constraints.txt" \
+        --dest "$OUT/pacchetti" "$WHEEL[hmi]"
+fi
+
+if (( with_python )); then
+    echo "== installer Python $PYTHON_INSTALLER"
+    mkdir -p "$OUT/python"
+    CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/scada-lite"
+    INSTALLER="python-$PYTHON_INSTALLER-amd64.exe"
+    mkdir -p "$CACHE"
+    if [[ ! -s "$CACHE/$INSTALLER" ]]; then
+        curl -fsSL -o "$CACHE/$INSTALLER.part" "https://www.python.org/ftp/python/$PYTHON_INSTALLER/$INSTALLER"
+        mv "$CACHE/$INSTALLER.part" "$CACHE/$INSTALLER"
+    fi
+    cp "$CACHE/$INSTALLER" "$OUT/python/"
+fi
+
+{
+    echo "scada-lite $(git -C "$ROOT" describe --always --dirty 2>/dev/null || echo sconosciuta)"
+    echo "preparato il $(date '+%d/%m/%Y %H:%M')"
+    echo "Python $PYTHON_VERSION, pacchetti: $( ((online)) && echo 'da Internet' || echo 'inclusi')"
+} | sed 's/$/\r/' >"$OUT/VERSIONE.txt"
+
+if (( with_zip )); then
+    echo "== archivio"
+    rm -f "$OUT.zip"
+    (cd "$(dirname "$OUT")" && "$PY" -m zipfile -c "$(basename "$OUT").zip" "$(basename "$OUT")")
+fi
+
+echo
+echo "Pronto: $OUT ($(du -sh "$OUT" | cut -f1))"
+(( with_zip )) && echo "        $OUT.zip ($(du -sh "$OUT.zip" | cut -f1))"
+echo "Sul PC Windows: copiare la cartella (o estrarre lo zip) e fare doppio clic su installa.bat"

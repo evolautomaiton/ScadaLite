@@ -1,0 +1,68 @@
+scada-lite per Windows
+======================
+
+Requisiti: Windows 10 o 11 a 64 bit. Non servono diritti di amministratore.
+Python 3.12 e tutti i pacchetti sono inclusi: l'installazione funziona anche senza Internet.
+
+
+INSTALLAZIONE
+
+1. Copia questa cartella dove vuoi tenere il programma, per esempio C:\SCADA
+   (evita le cartelle sincronizzate come OneDrive: i log cambiano di continuo).
+2. Doppio clic su installa.bat.
+   - Se Python 3.12 non c'è, lo installa per l'utente corrente (qualche minuto).
+   - Crea l'ambiente .venv, installa i pacchetti dalla cartella "pacchetti",
+     crea l'icona SCADA sul desktop e il menu Start > SCADA.
+   Al primo avvio Windows può mostrare "Windows ha protetto il PC": Ulteriori informazioni > Esegui comunque.
+3. Prova senza PLC: menu Start > SCADA > "SCADA - Demo (PLC simulato)".
+   Si apre l'HMI con due PLC simulati; i dati non vengono scritti nel database.
+
+Avvio automatico all'accesso dell'utente (per i PC di impianto):
+    installa.bat -AvvioAutomatico
+Da una finestra cmd aperta in questa cartella.
+
+
+CONFIGURAZIONE DELL'IMPIANTO
+
+  config\ambiente.env       indirizzi dei PLC e credenziali del database (creato dall'installazione)
+  config\connections.yaml   PLC e driver (si modifica anche dall'HMI: Modifica > Tag e connessioni)
+  config\tags.csv           tabella tag (idem; si apre anche con Excel)
+  config\hmi_project.json   pagine dell'HMI (si modifica dall'HMI in modalità modifica)
+  config\plant.yaml         impostazioni generali: sicurezza OPC UA, database, log
+
+Certificati OPC UA (se nel PLC la sicurezza è attiva): cartella pki, vedi plant.yaml, sezione opcua.security.
+
+Database: serve un server MariaDB raggiungibile (anche su un altro PC).
+Lo schema si crea con sql\bootstrap.sql (vedi le istruzioni all'inizio del file).
+Senza database l'HMI funziona lo stesso; mancano solo la registrazione e i trend storici.
+
+
+USO
+
+Dalle icone del menu Start > SCADA, oppure da cmd in questa cartella:
+
+  scada start                avvia daemon + logger e HMI (quelli già attivi non si duplicano)
+  scada start --demo         PLC simulati, nessun database
+  scada start --edit         HMI in modalità modifica
+  scada start --no-hmi       solo acquisizione e registrazione
+  scada stop                 ferma tutto in modo ordinato
+  scada status               processi, PLC e database raggiungibili
+  scada logs [daemon|hmi|sim]   log in tempo reale (Ctrl+C per uscire)
+
+I log sono nella cartella logs.
+
+Firewall: OPC UA usa la porta 4840 in uscita verso il PLC, MariaDB la 3306.
+Di solito non serve configurare nulla. Il PLC simulato ascolta solo su questo PC.
+
+
+AGGIORNAMENTO
+
+Ferma SCADA (scada stop), copia sopra questa cartella la nuova versione senza
+sovrascrivere la cartella config, poi rilancia installa.bat.
+Prima conviene salvare una copia della cartella config.
+
+
+DISINSTALLAZIONE
+
+disinstalla.bat toglie icone e avvio automatico; poi si può cancellare la cartella.
+Python 3.12 si rimuove da Impostazioni > App.

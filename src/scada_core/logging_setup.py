@@ -26,7 +26,8 @@ def setup_logging(options: dict[str, Any] | None = None, *, base_dir: Path | Non
     options = options or {}
     level = str(options.get("level", "INFO")).upper()
     logger.remove()
-    logger.add(sys.stderr, level=level, format=_FORMAT, backtrace=False, diagnose=False)
+    if sys.stderr is not None:  # None con pythonw.exe (HMI avviata da un collegamento su Windows)
+        logger.add(sys.stderr, level=level, format=_FORMAT, backtrace=False, diagnose=False)
 
     file_option = options.get("file")
     if file_option:
