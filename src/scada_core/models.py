@@ -64,6 +64,11 @@ class DataType(str, enum.Enum):
         """Numerico in senso stretto (bool escluso)."""
         return self.is_integer or self.is_float
 
+    @property
+    def siemens_name(self) -> str:
+        """Nome TIA Portal (Bool, Int, DInt, Real...), usato nella tabella tag e nell'editor."""
+        return _SIEMENS_NAMES[self]
+
 
 _INT_RANGES: dict[DataType, tuple[int, int]] = {
     DataType.SBYTE: (-(2**7), 2**7 - 1),
@@ -77,6 +82,21 @@ _INT_RANGES: dict[DataType, tuple[int, int]] = {
 }
 
 _FLOAT32_MAX = 3.4028234663852886e38
+
+_SIEMENS_NAMES: dict[DataType, str] = {
+    DataType.BOOL: "Bool",
+    DataType.SBYTE: "SInt",
+    DataType.BYTE: "USInt",
+    DataType.INT16: "Int",
+    DataType.UINT16: "UInt",
+    DataType.INT32: "DInt",
+    DataType.UINT32: "UDInt",
+    DataType.INT64: "LInt",
+    DataType.UINT64: "ULInt",
+    DataType.FLOAT: "Real",
+    DataType.DOUBLE: "LReal",
+    DataType.STRING: "String",
+}
 
 _ALIASES: dict[str, DataType] = {dt.value.lower(): dt for dt in DataType}
 _ALIASES.update(
@@ -182,9 +202,49 @@ def int_range(data_type: DataType) -> tuple[int, int] | None:
     return _INT_RANGES.get(data_type)
 
 
+LOG_MODES = ("off", "on_change", "periodic")
+
+
+@dataclass(frozen=True)
+class LogSpec:
+    """Registrazione storica definita nella tabella tag. `mode` "" = non specificata."""
+
+    mode: str = ""                      # "" | off | on_change | periodic
+    interval_s: float | None = None     # periodic: intervallo di campionamento
+    deadband: float | None = None       # on_change, numerici: variazione minima
+
+    @property
+    def defined(self) -> bool:
+        return bool(self.mode)
+
+
+@dataclass(frozen=True)
+class AlarmSpec:
+    """Allarme di un tag.
+
+    - Bool: `on` = valore che attiva l'allarme (True o False); None = nessun allarme.
+    - Numerici: `low` / `high` = soglie di minimo e massimo (una o entrambe); l'allarme
+      rientra quando il valore torna oltre la soglia di almeno `deadband` (isteresi).
+    """
+
+    on: bool | None = None
+    low: float | None = None
+    high: float | None = None
+    deadband: float = 0.0
+    text: str = ""
+
+    @property
+    def enabled(self) -> bool:
+        return self.on is not None or self.low is not None or self.high is not None
+
+
 @dataclass(frozen=True)
 class TagDefinition:
-    """Definizione statica di un tag, come letta dalla tabella tag (CSV/XLSX)."""
+    """Definizione statica di un tag, come letta dalla tabella tag (CSV/XLSX).
+
+    `node_id` è l'indirizzo nel PLC, nel formato del driver della connessione (per OPC UA un
+    NodeId, es. `ns=3;s="DB_HMI"."Motor_Start"`). `connection` vuota = prima connessione.
+    """
 
     name: str
     node_id: str
@@ -192,6 +252,18 @@ class TagDefinition:
     writable: bool = False
     description: str = ""
     extra: Mapping[str, str] = field(default_factory=dict, compare=False, hash=False)
+    connection: str = ""
+    poll_ms: int | None = None          # None = polling della connessione
+    log: LogSpec = field(default_factory=LogSpec)
+    alarm: AlarmSpec = field(default_factory=AlarmSpec)
+
+    @property
+    def address(self) -> str:
+        return self.node_id
+
+    @property
+    def unit(self) -> str:
+        return str(self.extra.get("unit", "") or "")
 
 
 class Quality(str, enum.Enum):

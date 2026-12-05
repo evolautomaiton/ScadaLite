@@ -33,11 +33,31 @@ class MockTagSource(BaseTagSource):
 
     @classmethod
     def from_config(cls, registry: TagRegistry, config: ConfigFile) -> "MockTagSource":
+        from .simulation import simulation_for
+
         section = config.section("mock")
+        rules = section.get("simulation") or {}
+        unknown = [name for name in rules if name not in registry]
+        if unknown:  # un tag rinominato o eliminato non deve impedire l'avvio della simulazione
+            logger.warning("Simulazione: regole per tag inesistenti ignorate: {}", unknown)
         return cls(
             registry,
             update_interval_s=float(section.get("update_interval_s", 0.25)),
-            simulation=section.get("simulation") or {},
+            simulation=simulation_for(registry, rules),
+            seed=section.get("seed"),
+        )
+
+    @classmethod
+    def from_connection(cls, registry: TagRegistry, config: ConfigFile, spec: Any) -> "MockTagSource":
+        """Connessione simulata di `connections.yaml`: regole della sezione mock per i suoi tag."""
+        from .simulation import simulation_for
+
+        section = config.section("mock")
+        poll = spec.settings.get("poll_ms")
+        return cls(
+            registry,
+            update_interval_s=int(poll) / 1000 if poll else float(section.get("update_interval_s", 0.25)),
+            simulation=simulation_for(registry, section.get("simulation") or {}),
             seed=section.get("seed"),
         )
 

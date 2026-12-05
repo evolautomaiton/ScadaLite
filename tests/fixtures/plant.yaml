@@ -1,0 +1,83 @@
+# Configurazione impianto: ogni sottosistema legge la propria sezione.
+# Le stringhe ${VAR} / ${VAR:-default} sono espanse dalle variabili d'ambiente,
+# così le password non stanno in chiaro in questo file.
+# I percorsi relativi partono dalla cartella di questo file.
+
+tags_file: tags.csv          # oppure tags.xlsx (primo foglio, o tags_sheet: "Nome")
+connections_file: connections.yaml   # PLC/driver; ogni tag indica la sua connessione
+source: opcua                # driver usato se connections_file non esiste (--source lo forza per tutti i tag)
+
+logging:
+  level: INFO
+  file: ../logs/{component}.log
+  rotation: 10 MB
+  retention: 30 days
+  libraries_level: WARNING   # livello per asyncua / aiomysql
+
+# Impostazioni comuni delle connessioni OPC UA; ogni connessione di connections.yaml può
+# sovrascriverle (endpoint, poll_ms, credenziali...).
+opcua:
+  endpoint: ${PLC_ENDPOINT:-opc.tcp://127.0.0.1:4840}
+  username: ${PLC_USER:-}
+  password: ${PLC_PASSWORD:-}
+  application_uri: urn:scada-lite:client   # deve coincidere con il SAN URI del certificato client
+  timeout_s: 4
+  watchdog_interval_s: 2
+  session_timeout_s: 600     # sessione OPC UA; il server può ridurlo
+  publishing_interval_ms: 500
+  sampling_interval_ms: 250
+  security:
+    policy: None             # None | Basic256Sha256 | Aes128Sha256RsaOaep | Aes256Sha256RsaPss
+    mode: SignAndEncrypt     # Sign | SignAndEncrypt
+    certificate: ../pki/client_cert.der
+    private_key: ../pki/client_key.pem
+    # server_certificate: ../pki/plc_cert.der
+  reconnect:
+    initial_s: 1
+    max_s: 60
+    factor: 2
+    jitter: 0.1
+
+mariadb:
+  host: ${DB_HOST:-127.0.0.1}
+  port: 3306
+  user: ${DB_USER:-scada_logger}
+  password: ${DB_PASSWORD:-change-me}
+  database: scada
+  connect_timeout_s: 5
+  pool_size: 2
+
+logger:
+  enabled: true
+  flush_interval_s: 2        # flush periodico della coda
+  batch_size: 500            # flush anticipato quando la coda raggiunge questa dimensione
+  max_queue_size: 100000     # oltre, si scartano i record più vecchi (DB irraggiungibile a lungo)
+  include_all: false         # true = registra anche i tag senza regola, con i defaults
+  defaults:
+    mode: on_change
+  # Le regole per tag sono nella tabella tag (colonne log, log_interval_s, log_deadband),
+  # modificabili dall'HMI. Qui si possono ancora sovrascrivere, es.:
+  # tags:
+  #   Tank_Level: { mode: periodic, interval_s: 5 }
+
+hmi:
+  project: hmi_project.json
+  history: true              # i trend leggono lo storico da MariaDB (tabella tag_log)
+  # database:                # sovrascritture della sezione mariadb solo per l'HMI,
+  #   user: ${HMI_DB_USER:-scada_reader}     # es. un utente di sola lettura
+  #   password: ${HMI_DB_PASSWORD:-}
+
+# Sorgente simulata (--source mock) e PLC simulato (python -m plc_daemon.simulator).
+mock:
+  update_interval_s: 0.2
+  simulation:
+    Motor_Running: { kind: follow, source: Motor_Start }
+    Speed_Actual:  { kind: follow, source: Speed_Setpoint, tau_s: 3 }
+    Tank_Level:    { kind: sine, min: 10, max: 90, period_s: 60 }
+    Temperature:   { kind: random, min: 35, max: 65, step: 0.3 }
+    Batch_Count:   { kind: counter, step: 1, period_s: 2 }
+    Alarm_Active:  { kind: toggle, period_s: 20 }
+    Boiler_Temp:     { kind: follow, source: Boiler_Setpoint, tau_s: 20 }
+    Boiler_Pressure: { kind: sine, min: 0.6, max: 2.7, period_s: 90 }
+    Burner_On:       { kind: toggle, period_s: 15 }
+    Boiler_Fault:    { kind: toggle, period_s: 45 }

@@ -74,14 +74,16 @@ class LoggerConfig:
         if not isinstance(tags_section, dict):
             raise ConfigError("logger.tags deve essere una mappa nome_tag -> regola")
 
-        names = list(tags_section)
+        # Regole: colonne log* della tabella tag, poi logger.tags di plant.yaml (che prevale).
+        table = {tag.name: _table_spec(tag) for tag in registry if tag.log.defined}
+        names = list(table) + [name for name in tags_section if name not in table]
         if data.get("include_all", False):
-            names += [name for name in registry.names() if name not in tags_section]
+            names += [name for name in registry.names() if name not in names]
 
         rules: list[TagLogRule] = []
         errors: list[str] = []
         for name in names:
-            spec = {**defaults, **(tags_section.get(name) or {})}
+            spec = {**defaults, **table.get(name, {}), **(tags_section.get(name) or {})}
             try:
                 rules.append(_build_rule(name, spec, registry))
             except ConfigError as exc:
@@ -102,9 +104,23 @@ class LoggerConfig:
         return result
 
 
+def _table_spec(tag: Any) -> dict[str, Any]:
+    log = tag.log
+    if log.mode == "off":
+        return {"enabled": False}
+    spec: dict[str, Any] = {"mode": log.mode}
+    if log.interval_s is not None:
+        spec["interval_s"] = log.interval_s
+    if log.deadband is not None:
+        spec["deadband"] = log.deadband
+    return spec
+
+
 def _build_rule(name: str, spec: dict[str, Any], registry: TagRegistry) -> TagLogRule:
     if name not in registry:
         raise ConfigError(f"{name}: tag non presente nella tabella tag")
+    if spec.get("enabled") is False and "mode" not in spec:
+        return TagLogRule(tag=name, mode=LogMode.ON_CHANGE, enabled=False)
     try:
         mode = LogMode(str(spec.get("mode", "on_change")).lower())
     except ValueError:

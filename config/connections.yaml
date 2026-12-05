@@ -1,0 +1,16 @@
+# Connessioni ai PLC. Scritto dall'HMI (Modifica > Tag e connessioni), modificabile anche a mano.
+# Le impostazioni comuni di ogni driver (sicurezza, riconnessione...) sono in plant.yaml.
+# Le password si possono indicare come ${VARIABILE} d'ambiente, così non restano in chiaro.
+connections:
+- name: plc1
+  driver: opcua
+  description: S7-1500 linea motore e serbatoio
+  endpoint: ${PLC_ENDPOINT:-opc.tcp://127.0.0.1:4840}
+  poll_ms: 500
+  username: ${PLC_USER:-}
+  password: ${PLC_PASSWORD:-}
+- name: caldaia
+  driver: opcua
+  description: PLC centrale termica
+  endpoint: ${PLC2_ENDPOINT:-opc.tcp://127.0.0.1:4841}
+  poll_ms: 1000

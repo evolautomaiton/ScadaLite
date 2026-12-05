@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import sys
 import time
 from typing import Any
 
@@ -21,6 +22,7 @@ from loguru import logger
 from scada_core.config import ConfigFile
 from scada_core.logging_setup import setup_logging
 from scada_core.registry import TagRegistry
+from scada_core.runtime import run_service
 from scada_core.simulation import Simulator, default_value
 from scada_core.sources import load_registry
 
@@ -110,34 +112,64 @@ class SimulatedPlc:
             last = t
 
 
-async def _serve(config: ConfigFile, endpoint: str) -> None:
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "0.0.0.0", "::1")
+
+
+def simulated_endpoints(config: ConfigFile, registry: TagRegistry) -> list[tuple[str, str, TagRegistry]]:
+    """(connessione, endpoint, tag) da simulare: le connessioni OPC UA su questo computer."""
+    from urllib.parse import urlparse
+
+    from scada_core.connections import driver_settings, load_connections
+
+    specs = load_connections(config)
+    groups = registry.by_connection(specs[0].name)
+    result = []
+    for spec in specs:
+        if spec.driver != "opcua" or not groups.get(spec.name):
+            continue
+        endpoint = str(driver_settings(config, spec).get("endpoint", ""))
+        if urlparse(endpoint).hostname not in LOCAL_HOSTS:
+            logger.info("Connessione {}: {} non è locale, non simulata", spec.name, endpoint)
+            continue
+        result.append((spec.name, endpoint, registry.subset(t.name for t in groups[spec.name])))
+    return result
+
+
+async def _serve(stop: asyncio.Event, config: ConfigFile, endpoint: str | None) -> None:
+    from scada_core.simulation import simulation_for
+
     registry = load_registry(config)
     mock = config.section("mock")
-    plc = SimulatedPlc(
-        registry,
-        endpoint,
-        simulation=mock.get("simulation") or {},
-        update_interval_s=float(mock.get("update_interval_s", 0.25)),
-    )
-    await plc.start()
+    targets = [("--endpoint", endpoint, registry)] if endpoint else simulated_endpoints(config, registry)
+    if not targets:
+        logger.error("Nessuna connessione OPC UA locale da simulare")
+        return
+    plcs = [
+        SimulatedPlc(
+            subset,
+            url,
+            simulation=simulation_for(subset, mock.get("simulation") or {}),
+            update_interval_s=float(mock.get("update_interval_s", 0.25)),
+        )
+        for _name, url, subset in targets
+    ]
+    for plc in plcs:
+        await plc.start()
     try:
-        await asyncio.Event().wait()
+        await stop.wait()
     finally:
-        await plc.stop()
+        for plc in plcs:
+            await plc.stop()
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="PLC simulato via OPC UA per sviluppo e test")
     parser.add_argument("-c", "--config", default="config/plant.yaml")
-    parser.add_argument("--endpoint", help="default: opcua.endpoint della configurazione")
+    parser.add_argument("--endpoint", help="un solo server con tutti i tag (default: uno per connessione OPC UA locale)")
     args = parser.parse_args(argv)
     config = ConfigFile.load(args.config)
     setup_logging(config.section("logging"), base_dir=config.base_dir, component="simulator")
-    endpoint = args.endpoint or config.section("opcua").get("endpoint", "opc.tcp://127.0.0.1:4840")
-    try:
-        asyncio.run(_serve(config, endpoint))
-    except KeyboardInterrupt:
-        pass
+    sys.exit(run_service(lambda stop: _serve(stop, config, args.endpoint)))
 
 
 if __name__ == "__main__":

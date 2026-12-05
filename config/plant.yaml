@@ -4,7 +4,8 @@
 # I percorsi relativi partono dalla cartella di questo file.
 
 tags_file: tags.csv          # oppure tags.xlsx (primo foglio, o tags_sheet: "Nome")
-source: opcua                # sorgente di default: opcua | mock (sovrascrivibile con --source)
+connections_file: connections.yaml   # PLC/driver; ogni tag indica la sua connessione
+source: opcua                # driver usato se connections_file non esiste (--source lo forza per tutti i tag)
 
 logging:
   level: INFO
@@ -13,6 +14,8 @@ logging:
   retention: 30 days
   libraries_level: WARNING   # livello per asyncua / aiomysql
 
+# Impostazioni comuni delle connessioni OPC UA; ogni connessione di connections.yaml può
+# sovrascriverle (endpoint, poll_ms, credenziali...).
 opcua:
   endpoint: ${PLC_ENDPOINT:-opc.tcp://127.0.0.1:4840}
   username: ${PLC_USER:-}
@@ -49,21 +52,20 @@ logger:
   flush_interval_s: 2        # flush periodico della coda
   batch_size: 500            # flush anticipato quando la coda raggiunge questa dimensione
   max_queue_size: 100000     # oltre, si scartano i record più vecchi (DB irraggiungibile a lungo)
-  include_all: false         # true = registra anche i tag non elencati, con i defaults
+  include_all: false         # true = registra anche i tag senza regola, con i defaults
   defaults:
     mode: on_change
-  tags:
-    Tank_Level:     { mode: periodic, interval_s: 5 }
-    Temperature:    { mode: periodic, interval_s: 10 }
-    Speed_Actual:   { mode: on_change, deadband: 5.0 }
-    Speed_Setpoint: { mode: on_change }
-    Motor_Running:  { mode: on_change }
-    Alarm_Active:   { mode: on_change }
-    Batch_Count:    { mode: on_change }
-    Motor_Start:    { mode: on_change, enabled: false }   # disattivato
+  # Le regole per tag sono nella tabella tag (colonne log, log_interval_s, log_deadband),
+  # modificabili dall'HMI. Qui si possono ancora sovrascrivere, es.:
+  # tags:
+  #   Tank_Level: { mode: periodic, interval_s: 5 }
 
 hmi:
   project: hmi_project.json
+  history: true              # i trend leggono lo storico da MariaDB (tabella tag_log)
+  # database:                # sovrascritture della sezione mariadb solo per l'HMI,
+  #   user: ${HMI_DB_USER:-scada_reader}     # es. un utente di sola lettura
+  #   password: ${HMI_DB_PASSWORD:-}
 
 # Sorgente simulata (--source mock) e PLC simulato (python -m plc_daemon.simulator).
 mock:
@@ -75,3 +77,7 @@ mock:
     Temperature:   { kind: random, min: 35, max: 65, step: 0.3 }
     Batch_Count:   { kind: counter, step: 1, period_s: 2 }
     Alarm_Active:  { kind: toggle, period_s: 20 }
+    Boiler_Temp:     { kind: follow, source: Boiler_Setpoint, tau_s: 20 }
+    Boiler_Pressure: { kind: sine, min: 0.6, max: 2.7, period_s: 90 }
+    Burner_On:       { kind: toggle, period_s: 15 }
+    Boiler_Fault:    { kind: toggle, period_s: 45 }

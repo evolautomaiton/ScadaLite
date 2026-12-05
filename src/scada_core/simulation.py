@@ -19,6 +19,8 @@ import random
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from loguru import logger
+
 from .errors import ConfigError, TagValueError
 from .models import DataType, TagDefinition, coerce_value, int_range
 from .registry import TagRegistry
@@ -152,3 +154,17 @@ class Simulator:
 
             return follow
         raise ConfigError(f"simulation.{name}: tipo {kind!r} sconosciuto")
+
+
+def simulation_for(registry: TagRegistry, config: dict[str, Any] | None) -> dict[str, Any]:
+    """Regole di simulazione applicabili ai soli tag di `registry` (es. una connessione):
+    si scartano quelle di altri tag e i `follow` che copiano un tag assente."""
+    result = {}
+    for name, spec in (config or {}).items():
+        if name not in registry:
+            continue
+        if isinstance(spec, dict) and spec.get("kind") == "follow" and spec.get("source") not in registry:
+            logger.warning("Simulazione di {}: tag sorgente {!r} assente, regola ignorata", name, spec.get("source"))
+            continue
+        result[name] = spec
+    return result

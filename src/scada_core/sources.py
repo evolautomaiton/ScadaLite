@@ -8,12 +8,15 @@ Un nuovo driver si aggiunge con `register_source("nome", "pacchetto.modulo:Class
 from __future__ import annotations
 
 import importlib
-from typing import Callable, Union
+from typing import TYPE_CHECKING, Callable, Union
 
 from .config import ConfigFile
 from .errors import ConfigError
 from .interfaces import TagSource
 from .registry import TagRegistry
+
+if TYPE_CHECKING:
+    from .connections import ConnectionSpec
 
 SourceFactory = Callable[[TagRegistry, ConfigFile], TagSource]
 
@@ -51,3 +54,51 @@ def create_source(kind: str, registry: TagRegistry, config: ConfigFile) -> TagSo
 
 def load_registry(config: ConfigFile) -> TagRegistry:
     return TagRegistry.from_file(config.tags_file, sheet=config.data.get("tags_sheet", 0))
+
+
+# ---- connessioni multiple ---------------------------------------------------------
+ConnectionFactory = Callable[[TagRegistry, ConfigFile, "ConnectionSpec"], TagSource]
+
+_CONNECTION_FACTORIES: dict[str, Union[str, ConnectionFactory]] = {
+    "mock": "scada_core.mock_source:MockTagSource.from_connection",
+    "opcua": "plc_daemon.client:OpcUaTagSource.from_connection",
+}
+
+
+def register_connection_driver(driver: str, factory: Union[str, ConnectionFactory]) -> None:
+    """Driver per `connections.yaml`; la factory riceve (registry della connessione, config, spec)."""
+    _CONNECTION_FACTORIES[driver] = factory
+
+
+def build_source(registry: TagRegistry, config: ConfigFile, kind_override: str | None = None) -> TagSource:
+    """Sorgente per tutti i tag.
+
+    Con `kind_override` (opzione --source) un unico driver serve tutti i tag, come in passato;
+    altrimenti una sorgente per ogni connessione di `connections.yaml`, riunite in una
+    `MultiTagSource`.
+    """
+    from .connections import load_connections
+    from .multi_source import MultiTagSource
+
+    if kind_override:
+        return create_source(kind_override, registry, config)
+    specs = load_connections(config)
+    by_name = {spec.name: spec for spec in specs}
+    groups = registry.by_connection(specs[0].name)
+    unknown = {name: [t.name for t in tags] for name, tags in groups.items() if name not in by_name}
+    if unknown:
+        details = "; ".join(f"{name!r} (tag {', '.join(tags[:5])})" for name, tags in unknown.items())
+        raise ConfigError(f"connessioni inesistenti nella tabella tag: {details}")
+    children: dict[str, TagSource] = {}
+    for spec in specs:
+        tags = groups.get(spec.name)
+        if not tags:
+            continue  # connessione senza tag: non serve collegarsi
+        try:
+            factory = _CONNECTION_FACTORIES[spec.driver]
+        except KeyError:
+            raise ConfigError(f"connessione {spec.name}: driver {spec.driver!r} sconosciuto") from None
+        if isinstance(factory, str):
+            factory = _resolve(factory)
+        children[spec.name] = factory(registry.subset(t.name for t in tags), config, spec)
+    return MultiTagSource(registry, children)

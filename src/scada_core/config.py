@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,25 @@ from typing import Any
 import yaml
 
 from .errors import ConfigError
+
+REPLACE_RETRIES = 10
+REPLACE_RETRY_S = 0.2
+
+
+def replace_file(tmp: Path, target: Path) -> None:
+    """Sostituisce `target` con `tmp` (scrittura atomica). Su Windows la sostituzione fallisce
+    finché un altro processo tiene il file aperto (antivirus, il daemon che rilegge, Excel):
+    si riprova per un paio di secondi, poi si segnala con un messaggio comprensibile."""
+    for attempt in range(REPLACE_RETRIES):
+        try:
+            tmp.replace(target)
+            return
+        except PermissionError as exc:
+            if attempt == REPLACE_RETRIES - 1:
+                tmp.unlink(missing_ok=True)
+                raise PermissionError(f"impossibile salvare {target}: file in uso da un altro programma (es. aperto in Excel)") from exc
+            time.sleep(REPLACE_RETRY_S)
+
 
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 

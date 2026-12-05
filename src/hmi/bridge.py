@@ -37,8 +37,43 @@ class SourceBridge:
 
     def start(self, tag_names: Iterable[str]) -> None:
         self._thread.start()
-        self.source.add_connection_listener(self.bus.report_connection)
+        self._attach(self.source)
         self._call(self.source.start()).result(timeout=10)
+        self.ensure_subscribed(tag_names)
+
+    def _attach(self, source: TagSource) -> None:
+        """Collega gli stati di connessione al bus; una sorgente sostituita non notifica più."""
+
+        def on_connection(value: bool) -> None:
+            if self.source is source:
+                self.bus.report_connection(value)
+
+        def on_status(name: str, value: bool) -> None:
+            if self.source is source:
+                self.bus.report_connection_status(name, value)
+
+        source.add_connection_listener(on_connection)
+        add_status = getattr(source, "add_status_listener", None)
+        if add_status is not None:  # MultiTagSource: stato di ogni connessione
+            self.bus.reset_connections(list(getattr(source, "children", {})))
+            add_status(on_status)
+
+    def replace_source(self, source: TagSource, tag_names: Iterable[str]) -> None:
+        """Sostituisce la sorgente (tag o connessioni modificati) senza riavviare l'HMI."""
+        old, self.source = self.source, source
+        subscriptions, self._subscriptions = self._subscriptions, {}
+
+        async def swap() -> None:
+            for subscription in subscriptions.values():
+                subscription.unsubscribe()
+            try:
+                await old.stop()
+            except Exception as exc:
+                logger.warning("Arresto della sorgente precedente non pulito: {}", exc)
+            await source.start()
+
+        self._attach(source)
+        self._call(swap()).result(timeout=15)
         self.ensure_subscribed(tag_names)
 
     def ensure_subscribed(self, tag_names: Iterable[str]) -> None:

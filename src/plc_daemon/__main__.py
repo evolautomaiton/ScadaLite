@@ -5,8 +5,11 @@
     python -m plc_daemon write -c config/plant.yaml Speed_Setpoint 1200
     python -m plc_daemon list  -c config/plant.yaml
 
-`run` mantiene la connessione al PLC e, se `logger.enabled`, esegue nello stesso processo la
-registrazione su MariaDB. `read`/`write`/`list` servono in messa in servizio.
+`run` mantiene le connessioni ai PLC (una per connessione di connections.yaml) e, se
+`logger.enabled`, esegue nello stesso processo la registrazione su MariaDB. Se la tabella tag o
+le connessioni cambiano (es. salvate dall'editor dell'HMI) il daemon le ricarica da solo; una
+configurazione non valida viene segnalata nel log e resta in uso la precedente.
+`read`/`write`/`list` servono in messa in servizio.
 """
 
 from __future__ import annotations
@@ -23,13 +26,16 @@ from scada_core.interfaces import TagSource
 from scada_core.logging_setup import setup_logging
 from scada_core.models import TagValue
 from scada_core.runtime import run_service
-from scada_core.sources import available_sources, create_source, load_registry
+from scada_core.connections import connections_path
+from scada_core.sources import available_sources, build_source, load_registry
+
+RELOAD_CHECK_S = 2.0
 
 
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("-c", "--config", default="config/plant.yaml")
-    common.add_argument("--source", choices=available_sources(), help="default: chiave 'source' della configurazione")
+    common.add_argument("--source", choices=available_sources(), help="un unico driver per tutti i tag (default: connections.yaml)")
 
     parser = argparse.ArgumentParser(prog="python -m plc_daemon", description="Daemon OPC UA")
     sub = parser.add_subparsers(dest="command")
@@ -75,11 +81,12 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "list":
         for tag in registry:
             rw = "RW" if tag.writable else "R "
-            print(f"{rw}  {tag.name:<24} {tag.data_type.value:<8} {tag.node_id}  {tag.description}")
+            alarm = " [allarme]" if tag.alarm.enabled else ""
+            print(f"{rw}  {tag.name:<24} {tag.connection or '-':<10} {tag.data_type.siemens_name:<6} {tag.node_id}  {tag.description}{alarm}")
         return
 
     try:
-        source = create_source(args.source or config.data.get("source", "opcua"), registry, config)
+        source = build_source(registry, config, args.source)
     except ConfigError as exc:
         logger.error("Configurazione non valida: {}", exc)
         sys.exit(2)
@@ -102,26 +109,65 @@ def main(argv: list[str] | None = None) -> None:
             await source.stop()
         return 0
 
-    async def do_run(stop: asyncio.Event) -> int:
-        service = None
-        if not args.no_logger and config.section("logger").get("enabled", True):
-            from tag_logger import build_logger_service
+    use_logger = not getattr(args, "no_logger", True) and config.section("logger").get("enabled", True)
 
-            service = build_logger_service(source, config, registry, dry_run=args.dry_run)
-        await source.start()
-        if args.watch:
-            for name in registry.names():
-                source.subscribe(name, lambda v: logger.info("{}", _format(v)))
-        if service is not None:
-            await service.start()
-        logger.info("Daemon avviato. Ctrl+C per terminare.")
-        try:
-            await stop.wait()
-        finally:
+    def make_service(src: TagSource, reg):  # type: ignore[no-untyped-def]
+        if not use_logger:
+            return None
+        from tag_logger import build_logger_service
+
+        return build_logger_service(src, config, reg, dry_run=args.dry_run)
+
+    watched = [config.tags_file, connections_path(config)]
+
+    def stamp() -> tuple[float | None, ...]:
+        return tuple(p.stat().st_mtime if p.exists() else None for p in watched)
+
+    async def wait_for_change(stop: asyncio.Event, last: tuple[float | None, ...]):  # type: ignore[no-untyped-def]
+        """Attende lo stop (None) o una nuova configurazione valida (registry, sorgente, servizio)."""
+        while not stop.is_set():
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=RELOAD_CHECK_S)
+                return None, last
+            except asyncio.TimeoutError:
+                pass
+            current = stamp()
+            if current == last:
+                continue
+            last = current
+            await asyncio.sleep(0.5)  # salvataggio eventualmente ancora in corso
+            try:
+                new_registry = load_registry(config)
+                new_source = build_source(new_registry, config, args.source)
+                new_service = make_service(new_source, new_registry)
+            except ConfigError as exc:
+                logger.error("Tabella tag/connessioni modificata ma non valida, resta in uso la precedente: {}", exc)
+                continue
+            return (new_registry, new_source, new_service), stamp()
+        return None, last
+
+    async def do_run(stop: asyncio.Event) -> int:
+        current_registry, current_source = registry, source
+        service = make_service(current_source, current_registry)
+        last = stamp()
+        while True:
+            await current_source.start()
+            if args.watch:
+                for name in current_registry.names():
+                    current_source.subscribe(name, lambda v: logger.info("{}", _format(v)))
             if service is not None:
-                await service.stop()
-            await source.stop()
-        return 0
+                await service.start()
+            logger.info("Daemon avviato ({} tag). Ctrl+C per terminare.", len(current_registry))
+            try:
+                change, last = await wait_for_change(stop, last)
+            finally:
+                if service is not None:
+                    await service.stop()
+                await current_source.stop()
+            if change is None:
+                return 0
+            current_registry, current_source, service = change
+            logger.info("Configurazione tag ricaricata: {} tag", len(current_registry))
 
     body = {"run": do_run, "read": do_read, "write": do_write}[args.command]
 

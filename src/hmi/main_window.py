@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable
 
 from loguru import logger
-from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -22,24 +22,31 @@ from PySide6.QtGui import (
     QPaintEvent,
 )
 from PySide6.QtWidgets import (
+    QDialog,
     QDockWidget,
     QFileDialog,
     QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPushButton,
     QScrollArea,
     QTabWidget,
+    QToolBar,
     QWidget,
 )
 
 from scada_core.errors import ConfigError
 from scada_core.registry import TagRegistry
+from scada_core.tag_config import TagConfiguration
 
-from .editor import WIDGET_MIME, PropertiesDialog, WidgetPalette, new_widget_spec
+from .alarms import AlarmManager, AlarmPanel
+
+from .editor import WIDGET_MIME, PageDialog, PropertiesDialog, WidgetPalette, new_widget_spec
+from .graphics import load_image, resolve_path
 from .project import HmiProject, PageSpec, WidgetSpec
 from .tag_bus import TagBus
-from .widgets import WIDGET_TYPES, HmiWidget, create_widget
+from .widgets import WIDGET_TYPES, HmiWidget, PageButtonWidget, create_widget
 
 
 class PageCanvas(QWidget):
@@ -50,8 +57,11 @@ class PageCanvas(QWidget):
     """
 
     changed = Signal()
+    page_changed = Signal()                             # titolo, dimensioni o sfondo della pagina
     tags_changed = Signal()
     selection_changed = Signal(object)
+    navigate = Signal(str)                              # pulsante pagina premuto: id della pagina
+    new_page_requested = Signal()
 
     def __init__(self, page: PageSpec, project: HmiProject, bus: TagBus, registry: TagRegistry) -> None:
         super().__init__()
@@ -61,12 +71,20 @@ class PageCanvas(QWidget):
         self.registry = registry
         self.edit_mode = False
         self.selected: HmiWidget | None = None
-        self.setFixedSize(project.canvas.width, project.canvas.height)
+        self.setFixedSize(*project.page_size(page))
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.widgets: list[HmiWidget] = []
         for spec in page.widgets:
-            self._attach(create_widget(spec, bus, registry, self))
+            self._attach(self._create(spec))
+
+    @property
+    def base_dir(self) -> Path:
+        """Cartella del progetto: i percorsi delle immagini sono relativi a questa."""
+        return self.project.path.parent if self.project.path else Path.cwd()
+
+    def _create(self, spec: WidgetSpec) -> HmiWidget:
+        return create_widget(spec, self.bus, self.registry, self, base_dir=self.base_dir)
 
     # ---- widget ---------------------------------------------------------------
     def _attach(self, widget: HmiWidget) -> HmiWidget:
@@ -75,8 +93,21 @@ class PageCanvas(QWidget):
         widget.properties_requested.connect(self.edit_properties)
         widget.context_requested.connect(self._widget_menu)
         widget.set_edit_mode(self.edit_mode, self.project.canvas.grid)
+        if isinstance(widget, PageButtonWidget):
+            widget.navigate_requested.connect(self.navigate)
+            widget.set_pages(self.page_titles(), self.page.id)
         self.widgets.append(widget)
         return widget
+
+    def page_titles(self) -> dict[str, str]:
+        return {p.id: p.title for p in self.project.pages}
+
+    def refresh_page_links(self) -> None:
+        """Aggiorna i pulsanti pagina dopo aggiunta, rinomina o eliminazione di pagine."""
+        titles = self.page_titles()
+        for widget in self.widgets:
+            if isinstance(widget, PageButtonWidget):
+                widget.set_pages(titles, self.page.id)
 
     def _snap(self, value: int) -> int:
         grid = max(1, self.project.canvas.grid)
@@ -119,7 +150,7 @@ class PageCanvas(QWidget):
         spec = new_widget_spec(type_name, self.unique_id(type_name), pos.x(), pos.y())
         self._clamp(spec)
         self.page.widgets.append(spec)
-        widget = self._attach(create_widget(spec, self.bus, self.registry, self))
+        widget = self._attach(self._create(spec))
         widget.show()
         self.select(widget)
         self.changed.emit()
@@ -139,7 +170,7 @@ class PageCanvas(QWidget):
         """Ricrea il widget con una nuova spec (il tipo può aver cambiato i figli), stesso ordine Z."""
         self.page.widgets[self.page.widgets.index(widget.spec)] = spec
         position = self.widgets.index(widget)
-        new = create_widget(spec, self.bus, self.registry, self)
+        new = self._create(spec)
         new.stackUnder(widget)
         widget.detach()
         self._attach(new)  # lo aggiunge in coda: lo si rimette al posto del vecchio
@@ -152,7 +183,7 @@ class PageCanvas(QWidget):
             self.selected = None
             self.select(new)
         self.changed.emit()
-        if spec.tag != widget.spec.tag:
+        if set(spec.tag_refs()) - set(widget.spec.tag_refs()):  # tag nuovi da iscrivere alla sorgente
             self.tags_changed.emit()
         return new
 
@@ -165,7 +196,7 @@ class PageCanvas(QWidget):
         spec.y += offset
         self._clamp(spec)
         self.page.widgets.append(spec)
-        new = self._attach(create_widget(spec, self.bus, self.registry, self))
+        new = self._attach(self._create(spec))
         new.show()
         self.select(new)
         self.changed.emit()
@@ -189,13 +220,30 @@ class PageCanvas(QWidget):
             return False
         self.select(widget)
         dialog = PropertiesDialog(
-            widget.spec, self.registry, self.taken_ids(), (self.width(), self.height()), self.window()
+            widget.spec,
+            self.registry,
+            self.taken_ids(),
+            (self.width(), self.height()),
+            self.window(),
+            base_dir=self.base_dir,
+            pages=self.page_titles(),
         )
         if dialog.exec() != PropertiesDialog.DialogCode.Accepted or dialog.result_spec is None:
             return False
         if dialog.result_spec != widget.spec:
             self._clamp(dialog.result_spec)
             self.replace_widget(widget, dialog.result_spec)
+        return True
+
+    def edit_page(self) -> bool:
+        dialog = PageDialog(self.page, self.project.canvas, self.base_dir, self.window())
+        if dialog.exec() != PageDialog.DialogCode.Accepted:
+            return False
+        if dialog.apply():
+            self.setFixedSize(*self.project.page_size(self.page))
+            self.update()
+            self.page_changed.emit()
+            self.changed.emit()
         return True
 
     def _widget_menu(self, widget: HmiWidget, global_pos: QPoint) -> None:
@@ -238,6 +286,9 @@ class PageCanvas(QWidget):
         add_menu = menu.addMenu("Aggiungi qui")
         for type_name, cls in sorted(WIDGET_TYPES.items(), key=lambda kv: kv[1].display_name or kv[0]):
             add_menu.addAction(cls.display_name or type_name, lambda t=type_name, p=event.pos(): self.add_widget(t, p))
+        menu.addSeparator()
+        menu.addAction("Proprietà pagina…", self.edit_page)
+        menu.addAction("Nuova pagina…", self.new_page_requested.emit)
         menu.exec(event.globalPos())
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -291,7 +342,14 @@ class PageCanvas(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor(self.project.canvas.background))
+        painter.fillRect(self.rect(), QColor(self.page.background or self.project.canvas.background))
+        if self.page.background_image:
+            image = load_image(resolve_path(self.page.background_image, self.base_dir))
+            if image.ok:
+                image.draw(painter, QRectF(self.rect()), self.page.background_fit)
+            elif self.edit_mode:
+                painter.setPen(QColor("#f39c12"))
+                painter.drawText(self.rect().adjusted(8, 0, 0, -8), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom), f"Sfondo: {image.error}")
         if self.edit_mode:
             painter.setPen(QColor(255, 255, 255, 35))
             grid = max(5, self.project.canvas.grid)
@@ -309,20 +367,28 @@ class MainWindow(QMainWindow):
         *,
         source_label: str = "",
         on_project_loaded: Callable[[HmiProject], None] | None = None,
+        tag_config: TagConfiguration | None = None,
+        on_tags_saved: Callable[[], TagRegistry] | None = None,
     ) -> None:
         """`on_project_loaded` riceve il progetto dopo un caricamento e dopo ogni modifica dei
-        tag collegati (nuovo widget, tag cambiato): serve a iscrivere i tag nuovi alla sorgente."""
+        tag collegati (nuovo widget, tag cambiato): serve a iscrivere i tag nuovi alla sorgente.
+        `tag_config` abilita l'editor di tag e connessioni; dopo il salvataggio `on_tags_saved`
+        ricarica tabella e sorgente e restituisce il nuovo registro."""
         super().__init__()
         self.bus = bus
         self.registry = registry
         self.project = project
         self.source_label = source_label
         self._on_project_loaded = on_project_loaded
+        self.tag_config = tag_config
+        self._on_tags_saved = on_tags_saved
+        self.alarms = AlarmManager(bus, registry, self)
         self._dirty = False
         self.canvases: list[PageCanvas] = []
 
         self.tabs = QTabWidget()
         self.tabs.currentChanged.connect(lambda _i: self._update_edit_actions())
+        self.tabs.tabBar().tabMoved.connect(self._on_tab_moved)
         self.setCentralWidget(self.tabs)
         self.palette_dock = QDockWidget("Oggetti", self)
         self.palette_dock.setObjectName("palette")
@@ -332,10 +398,27 @@ class MainWindow(QMainWindow):
         self.palette_dock.setStyleSheet("QDockWidget { color:#c8ced4; } QDockWidget::title { background:#262d34; padding:4px; }")
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.palette_dock)
         self.palette_dock.hide()
+        self.alarm_panel = AlarmPanel(self.alarms)
+        self.alarm_dock = QDockWidget("Allarmi", self)
+        self.alarm_dock.setObjectName("alarms")
+        self.alarm_dock.setWidget(self.alarm_panel)
+        self.alarm_dock.setStyleSheet("QDockWidget { color:#c8ced4; } QDockWidget::title { background:#262d34; padding:4px; }")
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.alarm_dock)
+        self.alarm_dock.hide()
         self._build_menu()
+        self._build_toolbar()
+        self._alarm_button = QPushButton()
+        self._alarm_button.setFlat(True)
+        self._alarm_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._alarm_button.clicked.connect(lambda: self.show_alarms(True))
+        self.statusBar().addPermanentWidget(self._alarm_button)
+        self.alarms.changed.connect(self._show_alarm_summary)
+        self.alarms.event.connect(self._on_alarm_event)
+        self._show_alarm_summary()
         self._connection_label = QLabel()
         self.statusBar().addPermanentWidget(self._connection_label)
         bus.connection_changed.connect(self._show_connection)
+        bus.connection_status_changed.connect(lambda _n, _v: self._show_connection(bus.connected))
         bus.write_failed.connect(self._show_write_error)
         self._show_connection(bus.connected)
         self.setStyleSheet(
@@ -351,7 +434,7 @@ class MainWindow(QMainWindow):
         file_menu = self.menuBar().addMenu("&File")
         self._add_action(file_menu, "&Apri progetto…", QKeySequence.StandardKey.Open, self.open_project_dialog)
         self._add_action(file_menu, "&Ricarica", QKeySequence("F5"), self.reload_project)
-        self._add_action(file_menu, "&Salva", QKeySequence.StandardKey.Save, self.save_project)
+        self.save_action = self._add_action(file_menu, "&Salva", QKeySequence.StandardKey.Save, self.save_project)
         self._add_action(file_menu, "Salva &con nome…", QKeySequence.StandardKey.SaveAs, self.save_project_as)
         file_menu.addSeparator()
         self._add_action(file_menu, "&Esci", QKeySequence.StandardKey.Quit, self.close)
@@ -359,6 +442,10 @@ class MainWindow(QMainWindow):
         view_menu = self.menuBar().addMenu("&Visualizza")
         self.edit_action = self._add_action(view_menu, "&Modalità modifica", QKeySequence("Ctrl+E"), self.set_edit_mode)
         self.edit_action.setCheckable(True)
+        self.alarms_action = self.alarm_dock.toggleViewAction()
+        self.alarms_action.setText("&Allarmi")
+        self.alarms_action.setShortcut(QKeySequence("F8"))
+        view_menu.addAction(self.alarms_action)
 
         edit_menu = self.menuBar().addMenu("&Modifica")
         self.properties_action = self._add_action(
@@ -371,7 +458,64 @@ class MainWindow(QMainWindow):
             edit_menu, "&Elimina", QKeySequence.StandardKey.Delete, lambda: self._on_selected(lambda c: c.remove_widget(c.selected))
         )
         self.selection_actions = (self.properties_action, self.duplicate_action, self.delete_action)
+        edit_menu.addSeparator()
+        self.tags_action = self._add_action(edit_menu, "&Tag e connessioni…", QKeySequence("Ctrl+Shift+T"), self.open_tag_manager)
+
+        page_menu = self.menuBar().addMenu("&Pagina")
+        self.new_page_action = self._add_action(page_menu, "&Nuova pagina…", QKeySequence("Ctrl+T"), self.new_page)
+        self.page_action = self._add_action(
+            page_menu, "&Proprietà pagina…", QKeySequence("Ctrl+P"), lambda: self.current_canvas and self.current_canvas.edit_page()
+        )
+        page_menu.addSeparator()
+        self.page_left_action = self._add_action(page_menu, "Sposta a &sinistra", QKeySequence("Ctrl+Shift+PgUp"), lambda: self.move_page(-1))
+        self.page_right_action = self._add_action(page_menu, "Sposta a &destra", QKeySequence("Ctrl+Shift+PgDown"), lambda: self.move_page(1))
+        page_menu.addSeparator()
+        self.delete_page_action = self._add_action(page_menu, "&Elimina pagina…", QKeySequence(), self.delete_page)
+        self.page_actions = (
+            self.new_page_action,
+            self.page_action,
+            self.page_left_action,
+            self.page_right_action,
+            self.delete_page_action,
+        )
         self._update_edit_actions()
+
+    def _build_toolbar(self) -> None:
+        """Comandi di modifica a portata di click; visibile solo in modalità modifica."""
+        self.edit_toolbar = QToolBar("Modifica", self)
+        self.edit_toolbar.setObjectName("edit_toolbar")
+        self.edit_toolbar.setMovable(False)
+        self.edit_toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.edit_toolbar.setStyleSheet(
+            "QToolBar { background:#262d34; border:none; spacing:4px; padding:2px; }"
+            "QToolButton { color:#e6e6e6; padding:4px 10px; border-radius:3px; }"
+            "QToolButton:hover { background:#3b4450; } QToolButton:disabled { color:#6c757d; }"
+        )
+        for action, text in (
+            (self.new_page_action, "＋ Nuova pagina"),
+            (self.page_action, "Proprietà pagina"),
+            (self.delete_page_action, "Elimina pagina"),
+            (None, ""),
+            (self.properties_action, "Proprietà oggetto"),
+            (self.duplicate_action, "Duplica"),
+            (self.delete_action, "Elimina oggetto"),
+            (None, ""),
+            (self.tags_action, "Tag e connessioni"),
+            (None, ""),
+            (self.save_action, "Salva"),
+        ):
+            if action is None:
+                self.edit_toolbar.addSeparator()
+                continue
+            button_action = QAction(text, self)  # testo breve per la barra, stesso comando del menu
+            shortcut = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+            button_action.setToolTip(action.text().replace("&", "") + (f" ({shortcut})" if shortcut else ""))
+            button_action.triggered.connect(action.trigger)
+            button_action.setEnabled(action.isEnabled())
+            action.changed.connect(lambda a=action, b=button_action: b.setEnabled(a.isEnabled()))
+            self.edit_toolbar.addAction(button_action)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.edit_toolbar)
+        self.edit_toolbar.hide()
 
     def _add_action(self, menu, text: str, shortcut, slot) -> QAction:  # type: ignore[no-untyped-def]
         action = QAction(text, self)
@@ -386,23 +530,117 @@ class MainWindow(QMainWindow):
         self.tabs.clear()
         self.canvases = []
         for page in self.project.pages:
-            canvas = PageCanvas(page, self.project, self.bus, self.registry)
-            canvas.changed.connect(self._mark_dirty)
-            canvas.tags_changed.connect(self._ensure_subscribed)
-            canvas.selection_changed.connect(lambda _w: self._update_edit_actions())
-            scroll = QScrollArea()
-            scroll.setWidget(canvas)
-            scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            scroll.setStyleSheet("QScrollArea { background:#161b20; border:none; }")
-            self.tabs.addTab(scroll, page.title)
-            self.canvases.append(canvas)
+            self._add_page_tab(page)
         for problem in self.project.validate(self.registry, WIDGET_TYPES):
             logger.warning("Progetto HMI: {}", problem)
         self.edit_action.setChecked(False)
         self.palette_dock.hide()
+        self.edit_toolbar.hide()
         self._update_edit_actions()
         self._dirty = False
         self._update_title()
+
+    def _add_page_tab(self, page: PageSpec, index: int | None = None) -> PageCanvas:
+        canvas = PageCanvas(page, self.project, self.bus, self.registry)
+        canvas.changed.connect(self._mark_dirty)
+        canvas.tags_changed.connect(self._ensure_subscribed)
+        canvas.selection_changed.connect(lambda _w: self._update_edit_actions())
+        canvas.page_changed.connect(lambda c=canvas: self._on_page_changed(c))
+        canvas.navigate.connect(self.show_page)
+        canvas.new_page_requested.connect(self.new_page)
+        scroll = QScrollArea()
+        scroll.setWidget(canvas)
+        scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        scroll.setStyleSheet("QScrollArea { background:#161b20; border:none; }")
+        index = len(self.canvases) if index is None else index
+        self.canvases.insert(index, canvas)
+        self.tabs.insertTab(index, scroll, page.title)
+        return canvas
+
+    def _on_page_changed(self, canvas: PageCanvas) -> None:
+        self.tabs.setTabText(self.canvases.index(canvas), canvas.page.title)
+        self._refresh_page_links()
+
+    def _refresh_page_links(self) -> None:
+        for canvas in self.canvases:
+            canvas.refresh_page_links()
+
+    # ---- pagine ------------------------------------------------------------
+    def show_page(self, page_id: str) -> bool:
+        index = next((i for i, c in enumerate(self.canvases) if c.page.id == page_id), -1)
+        if index < 0:
+            self.statusBar().showMessage(f"Pagina {page_id!r} inesistente", 5000)
+            return False
+        self.tabs.setCurrentIndex(index)
+        return True
+
+    def new_page(self, *, ask: bool = True, title: str | None = None) -> PageCanvas | None:
+        """Nuova pagina dopo quella corrente. `ask=False` salta il dialogo (test, automazioni)."""
+        if not self.edit_mode:
+            return None
+        n = len(self.project.pages) + 1
+        while any(p.title == f"Pagina {n}" for p in self.project.pages):
+            n += 1
+        page = PageSpec(id="", title=title or f"Pagina {n}")
+        current = self.current_canvas
+        if current is not None:  # stesse dimensioni della pagina da cui si parte
+            page.width, page.height = current.page.width, current.page.height
+        if ask:
+            dialog = PageDialog(page, self.project.canvas, self._base_dir(), self, new=True)
+            if dialog.exec() != PageDialog.DialogCode.Accepted:
+                return None
+            dialog.apply()
+        page.id = self.project.new_page_id(page.title)
+        index = self.tabs.currentIndex() + 1
+        self.project.pages.insert(index, page)
+        canvas = self._add_page_tab(page, index)
+        canvas.set_edit_mode(True)
+        self.tabs.setCurrentIndex(index)
+        self._refresh_page_links()
+        self._mark_dirty()
+        self.statusBar().showMessage(f"Pagina «{page.title}» creata (id {page.id})", 5000)
+        return canvas
+
+    def delete_page(self, *, confirm: bool = True) -> bool:
+        canvas = self.current_canvas
+        if canvas is None or not self.edit_mode:
+            return False
+        if len(self.canvases) == 1:
+            QMessageBox.information(self, "Elimina pagina", "Il progetto deve contenere almeno una pagina.")
+            return False
+        if confirm:
+            links = [w.id for w in self.project.page_links(canvas.page.id)]
+            text = f"Eliminare la pagina «{canvas.page.title}» con i suoi {len(canvas.page.widgets)} oggetti?"
+            if links:
+                text += f"\n\nI pulsanti {', '.join(links)} punteranno a una pagina inesistente."
+            answer = QMessageBox.question(self, "Elimina pagina", text)
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
+        index = self.canvases.index(canvas)
+        canvas.detach()
+        self.canvases.pop(index)
+        self.project.pages.remove(canvas.page)
+        scroll = self.tabs.widget(index)
+        self.tabs.removeTab(index)
+        scroll.deleteLater()
+        self._refresh_page_links()
+        self._mark_dirty()
+        self._update_edit_actions()
+        return True
+
+    def move_page(self, delta: int) -> None:
+        index = self.tabs.currentIndex()
+        if self.edit_mode and 0 <= index + delta < len(self.canvases):
+            self.tabs.tabBar().moveTab(index, index + delta)  # _on_tab_moved riallinea progetto e canvas
+
+    def _on_tab_moved(self, src: int, dst: int) -> None:
+        self.canvases.insert(dst, self.canvases.pop(src))
+        self.project.pages.insert(dst, self.project.pages.pop(src))
+        self._mark_dirty()
+        self._update_edit_actions()
+
+    def _base_dir(self) -> Path:
+        return self.project.path.parent if self.project.path else Path.cwd()
 
     # ---- progetto --------------------------------------------------------
     def load_project(self, path: str | Path) -> bool:
@@ -457,10 +695,12 @@ class MainWindow(QMainWindow):
             canvas.set_edit_mode(enabled)
         self.edit_action.setChecked(enabled)
         self.palette_dock.setVisible(enabled)
+        self.edit_toolbar.setVisible(enabled)
+        self.tabs.setMovable(enabled)  # in modifica le schede si riordinano trascinandole
         self._update_edit_actions()
         self.statusBar().showMessage(
             "Modalità modifica: trascina gli oggetti dalla palette; doppio click o tasto destro su un oggetto"
-            " per le proprietà; frecce per spostare; Ctrl+S salva"
+            " per le proprietà; frecce per spostare; Ctrl+T nuova pagina; Ctrl+S salva"
             if enabled
             else "Modalità operatore",
             0 if enabled else 3000,
@@ -496,6 +736,15 @@ class MainWindow(QMainWindow):
         has_selection = self.edit_mode and canvas is not None and canvas.selected is not None
         for action in getattr(self, "selection_actions", ()):
             action.setEnabled(has_selection)
+        if hasattr(self, "tags_action"):
+            self.tags_action.setEnabled(self.edit_mode and self.tag_config is not None)
+        if hasattr(self, "page_actions"):
+            index = self.tabs.currentIndex()
+            for action in self.page_actions:
+                action.setEnabled(self.edit_mode and (canvas is not None or action is self.new_page_action))
+            self.delete_page_action.setEnabled(self.edit_mode and len(self.canvases) > 1)
+            self.page_left_action.setEnabled(self.edit_mode and index > 0)
+            self.page_right_action.setEnabled(self.edit_mode and 0 <= index < len(self.canvases) - 1)
 
     def _ensure_subscribed(self) -> None:
         if self._on_project_loaded is not None:
@@ -532,8 +781,78 @@ class MainWindow(QMainWindow):
         else:
             event.ignore()
 
+    # ---- tag e connessioni --------------------------------------------------
+    def open_tag_manager(self) -> bool:
+        """Editor dei tag; dopo il salvataggio ricarica registro, sorgente e pagine."""
+        if self.tag_config is None or not self.edit_mode:
+            return False
+        from .tag_manager import TagManagerDialog
+
+        dialog = TagManagerDialog(self.tag_config, self, used_by=self.project.widgets_using)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return False
+        self.apply_tag_changes(dialog.renames)
+        return True
+
+    def apply_tag_changes(self, renames: dict[str, str] | None = None) -> None:
+        if renames and self.project.rename_tags(renames):
+            self._mark_dirty()
+            self.statusBar().showMessage(
+                f"Tag rinominati aggiornati nelle pagine ({', '.join(f'{a} → {b}' for a, b in renames.items())}): salva il progetto", 8000
+            )
+        if self._on_tags_saved is None:
+            return
+        try:
+            registry = self._on_tags_saved()
+        except ConfigError as exc:
+            QMessageBox.critical(self, "Tag salvati ma non applicati", f"La nuova configurazione non è utilizzabile:\n{exc}")
+            return
+        self.set_registry(registry)
+
+    def set_registry(self, registry: TagRegistry) -> None:
+        """Nuova tabella tag: si ricreano le pagine mantenendo pagina corrente, modalità e modifiche."""
+        self.registry = registry
+        self.alarms.set_registry(registry)
+        index, edit, dirty = self.tabs.currentIndex(), self.edit_mode, self._dirty
+        self._build_pages()
+        self.tabs.setCurrentIndex(index)
+        if edit:
+            self.set_edit_mode(True)
+        self._dirty = dirty
+        self._update_title()
+        self._ensure_subscribed()
+
+    # ---- allarmi --------------------------------------------------------------
+    def show_alarms(self, visible: bool = True) -> None:
+        self.alarm_dock.setVisible(visible)
+        if visible:
+            self.alarm_dock.raise_()
+
+    def _on_alarm_event(self, event) -> None:  # type: ignore[no-untyped-def]
+        if event.event == "raise":
+            self.show_alarms(True)
+
+    def _show_alarm_summary(self) -> None:
+        active, unacked = self.alarms.active_count, self.alarms.unacked_count
+        if not active and not unacked:
+            self._alarm_button.setText("nessun allarme")
+            self._alarm_button.setStyleSheet("QPushButton { color:#8a949e; border:none; padding:0 8px; }")
+            return
+        text = f"⚠ {active} allarmi attivi" + (f" · {unacked} da riconoscere" if unacked else "")
+        color = "#e74c3c" if unacked else "#f39c12"
+        self._alarm_button.setText(text)
+        self._alarm_button.setStyleSheet(f"QPushButton {{ color:{color}; font-weight:bold; border:none; padding:0 8px; }}")
+
     # ---- stato ------------------------------------------------------------
     def _show_connection(self, connected: bool) -> None:
+        states = self.bus.connection_states
+        if len(states) > 1 or (states and self.source_label.upper() in ("", "OPCUA")):
+            dots = [
+                f"<span style='color:{'#2ecc40' if ok else '#e74c3c'}'>●</span> {name}" for name, ok in states.items()
+            ]
+            self._connection_label.setText("&nbsp;&nbsp;".join(dots))
+            self._connection_label.setToolTip("\n".join(f"{n}: {'connesso' if ok else 'non connesso'}" for n, ok in states.items()))
+            return
         color, text = ("#2ecc40", "connesso") if connected else ("#e74c3c", "non connesso")
         self._connection_label.setText(f"<span style='color:{color}'>●</span> {self.source_label} {text}")
 

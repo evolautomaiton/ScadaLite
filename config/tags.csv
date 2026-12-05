@@ -1,11 +1,16 @@
-name,node_id,data_type,writable,description,unit
-Motor_Start,"ns=3;s=""DB_HMI"".""Motor_Start""",Bool,true,Comando marcia motore,
-Motor_Running,"ns=3;s=""DB_HMI"".""Motor_Running""",Bool,false,Retroazione motore in marcia,
-Reset_Alarm,"ns=3;s=""DB_HMI"".""Reset_Alarm""",Bool,true,Reset allarmi (impulso),
-Alarm_Active,"ns=3;s=""DB_HMI"".""Alarm_Active""",Bool,false,Allarme generale attivo,
-Speed_Setpoint,"ns=3;s=""DB_HMI"".""Speed_Setpoint""",Real,true,Setpoint velocità,rpm
-Speed_Actual,"ns=3;s=""DB_HMI"".""Speed_Actual""",Real,false,Velocità attuale,rpm
-Tank_Level,"ns=3;s=""DB_HMI"".""Tank_Level""",Real,false,Livello serbatoio,%
-Temperature,"ns=3;s=""DB_HMI"".""Temperature""",Real,false,Temperatura olio,°C
-Batch_Count,"ns=3;s=""DB_HMI"".""Batch_Count""",DInt,false,Pezzi prodotti,pz
-Recipe_Number,"ns=3;s=""DB_HMI"".""Recipe_Number""",Int,true,Numero ricetta attiva,
+name,connection,node_id,data_type,writable,description,unit,poll_ms,log,log_interval_s,log_deadband,alarm_on,alarm_low,alarm_high,alarm_deadband,alarm_text
+Motor_Start,plc1,"ns=3;s=""DB_HMI"".""Motor_Start""",Bool,true,Comando marcia motore,,,off,,,,,,,
+Motor_Running,plc1,"ns=3;s=""DB_HMI"".""Motor_Running""",Bool,false,Retroazione motore in marcia,,,on_change,,,,,,,
+Reset_Alarm,plc1,"ns=3;s=""DB_HMI"".""Reset_Alarm""",Bool,true,Reset allarmi (impulso),,,,,,,,,,
+Alarm_Active,plc1,"ns=3;s=""DB_HMI"".""Alarm_Active""",Bool,false,Allarme generale attivo,,,on_change,,,true,,,,Allarme generale motore
+Speed_Setpoint,plc1,"ns=3;s=""DB_HMI"".""Speed_Setpoint""",Real,true,Setpoint velocità,rpm,,on_change,,,,,,,
+Speed_Actual,plc1,"ns=3;s=""DB_HMI"".""Speed_Actual""",Real,false,Velocità attuale,rpm,,on_change,,5,,,,,
+Tank_Level,plc1,"ns=3;s=""DB_HMI"".""Tank_Level""",Real,false,Livello serbatoio,%,250,periodic,5,,,15,85,2,Livello serbatoio fuori limiti
+Temperature,plc1,"ns=3;s=""DB_HMI"".""Temperature""",Real,false,Temperatura olio,°C,1000,periodic,10,,,,60,1,Temperatura olio alta
+Batch_Count,plc1,"ns=3;s=""DB_HMI"".""Batch_Count""",DInt,false,Pezzi prodotti,pz,,on_change,,,,,,,
+Recipe_Number,plc1,"ns=3;s=""DB_HMI"".""Recipe_Number""",Int,true,Numero ricetta attiva,,,,,,,,,,
+Boiler_Temp,caldaia,"ns=3;s=""DB_Caldaia"".""Temp""",Real,false,Temperatura acqua caldaia,°C,,periodic,10,,,,85,2,Temperatura caldaia alta
+Boiler_Setpoint,caldaia,"ns=3;s=""DB_Caldaia"".""Setpoint""",Real,true,Setpoint temperatura caldaia,°C,,on_change,,,,,,,
+Boiler_Pressure,caldaia,"ns=3;s=""DB_Caldaia"".""Pressure""",Real,false,Pressione impianto,bar,,periodic,5,,,0.8,2.5,0.1,Pressione caldaia fuori limiti
+Burner_On,caldaia,"ns=3;s=""DB_Caldaia"".""Burner_On""",Bool,false,Bruciatore acceso,,,on_change,,,,,,,
+Boiler_Fault,caldaia,"ns=3;s=""DB_Caldaia"".""Fault""",Bool,false,Blocco bruciatore,,,on_change,,,true,,,,Blocco bruciatore

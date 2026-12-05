@@ -62,7 +62,12 @@ class OpcUaConfig:
         if not endpoint or not str(endpoint).startswith("opc.tcp://"):
             raise ConfigError("opcua.endpoint mancante o non valido (atteso opc.tcp://host:porta)")
 
-        sec = data.get("security") or {}
+        sec = dict(data.get("security") or {})
+        if data.get("security_policy"):  # scorciatoia dell'editor delle connessioni
+            sec["policy"] = data["security_policy"]
+        poll_ms = data.get("poll_ms")  # scorciatoia: intervallo di aggiornamento della connessione
+        if poll_ms not in (None, ""):
+            data = {**data, "publishing_interval_ms": float(poll_ms), "sampling_interval_ms": float(poll_ms) / 2}
         security = SecurityConfig(
             policy=str(sec.get("policy", "None")),
             mode=str(sec.get("mode", "SignAndEncrypt")),

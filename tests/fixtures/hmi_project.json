@@ -1,0 +1,402 @@
+{
+  "name": "Demo impianto",
+  "version": 1,
+  "canvas": {
+    "width": 960,
+    "height": 560,
+    "background": "#1e2329",
+    "grid": 10
+  },
+  "pages": [
+    {
+      "id": "motore",
+      "title": "Motore",
+      "widgets": [
+        {
+          "id": "btn_start",
+          "type": "button",
+          "tag": "Motor_Start",
+          "x": 40,
+          "y": 40,
+          "width": 160,
+          "height": 50,
+          "label": "Marcia / Arresto",
+          "props": {
+            "mode": "toggle",
+            "on_color": "#27ae60"
+          }
+        },
+        {
+          "id": "led_running",
+          "type": "led",
+          "tag": "Motor_Running",
+          "x": 230,
+          "y": 45,
+          "width": 200,
+          "height": 40,
+          "label": "Motore in marcia",
+          "props": {
+            "on_color": "#2ecc40",
+            "off_color": "#e74c3c"
+          }
+        },
+        {
+          "id": "led_alarm",
+          "type": "led",
+          "tag": "Alarm_Active",
+          "x": 460,
+          "y": 45,
+          "width": 200,
+          "height": 40,
+          "label": "Allarme",
+          "props": {
+            "on_color": "#e74c3c",
+            "off_color": "#3b4450"
+          }
+        },
+        {
+          "id": "btn_reset",
+          "type": "button",
+          "tag": "Reset_Alarm",
+          "x": 690,
+          "y": 40,
+          "width": 160,
+          "height": 50,
+          "label": "Reset allarmi",
+          "props": {
+            "mode": "pulse",
+            "pulse_ms": 500
+          }
+        },
+        {
+          "id": "in_setpoint",
+          "type": "numeric_input",
+          "tag": "Speed_Setpoint",
+          "x": 40,
+          "y": 130,
+          "width": 220,
+          "height": 56,
+          "label": "Setpoint velocità",
+          "props": {
+            "min": 0,
+            "max": 3000,
+            "decimals": 0
+          }
+        },
+        {
+          "id": "disp_speed",
+          "type": "numeric_display",
+          "tag": "Speed_Actual",
+          "x": 290,
+          "y": 130,
+          "width": 220,
+          "height": 56,
+          "label": "Velocità attuale",
+          "props": {
+            "decimals": 0
+          }
+        },
+        {
+          "id": "bar_speed",
+          "type": "bar_gauge",
+          "tag": "Speed_Actual",
+          "x": 40,
+          "y": 220,
+          "width": 810,
+          "height": 50,
+          "label": "Velocità",
+          "props": {
+            "min": 0,
+            "max": 3000,
+            "orientation": "horizontal",
+            "decimals": 0
+          }
+        },
+        {
+          "id": "nav_motore_motore",
+          "type": "page_button",
+          "x": 40,
+          "y": 500,
+          "width": 140,
+          "height": 40,
+          "props": {
+            "page": "motore"
+          }
+        },
+        {
+          "id": "nav_motore_serbatoio",
+          "type": "page_button",
+          "x": 190,
+          "y": 500,
+          "width": 140,
+          "height": 40,
+          "props": {
+            "page": "serbatoio"
+          }
+        },
+        {
+          "id": "nav_motore_trend",
+          "type": "page_button",
+          "x": 340,
+          "y": 500,
+          "width": 140,
+          "height": 40,
+          "props": {
+            "page": "trend"
+          }
+        }
+      ]
+    },
+    {
+      "id": "serbatoio",
+      "title": "Serbatoio",
+      "widgets": [
+        {
+          "id": "bar_level",
+          "type": "bar_gauge",
+          "tag": "Tank_Level",
+          "x": 40,
+          "y": 40,
+          "width": 90,
+          "height": 300,
+          "label": "Livello",
+          "props": {
+            "min": 0,
+            "max": 100,
+            "orientation": "vertical",
+            "color": "#1abc9c"
+          }
+        },
+        {
+          "id": "disp_level",
+          "type": "numeric_display",
+          "tag": "Tank_Level",
+          "x": 160,
+          "y": 40,
+          "width": 200,
+          "height": 56,
+          "label": "Livello serbatoio",
+          "props": {
+            "decimals": 1
+          }
+        },
+        {
+          "id": "disp_temp",
+          "type": "numeric_display",
+          "tag": "Temperature",
+          "x": 160,
+          "y": 120,
+          "width": 200,
+          "height": 56,
+          "label": "Temperatura olio",
+          "props": {
+            "decimals": 1,
+            "color": "#f5b041"
+          }
+        },
+        {
+          "id": "disp_count",
+          "type": "numeric_display",
+          "tag": "Batch_Count",
+          "x": 160,
+          "y": 200,
+          "width": 200,
+          "height": 56,
+          "label": "Pezzi prodotti",
+          "props": {
+            "decimals": 0
+          }
+        },
+        {
+          "id": "in_recipe",
+          "type": "numeric_input",
+          "tag": "Recipe_Number",
+          "x": 160,
+          "y": 280,
+          "width": 200,
+          "height": 56,
+          "label": "Ricetta",
+          "props": {
+            "min": 1,
+            "max": 20
+          }
+        },
+        {
+          "id": "img_tank",
+          "type": "image",
+          "x": 420,
+          "y": 30,
+          "width": 260,
+          "height": 320,
+          "props": {
+            "file": "images/serbatoio.svg"
+          }
+        },
+        {
+          "id": "txt_tank_level",
+          "type": "text",
+          "tag": "Tank_Level",
+          "x": 540,
+          "y": 150,
+          "width": 120,
+          "height": 30,
+          "props": {
+            "text": "{value} {unit}",
+            "font_size": 16,
+            "bold": true,
+            "color": "#1abc9c",
+            "background": "#141a1f",
+            "border_color": "#39424c",
+            "align": "center"
+          }
+        },
+        {
+          "id": "txt_tank_title",
+          "type": "text",
+          "x": 420,
+          "y": 360,
+          "width": 260,
+          "height": 30,
+          "props": {
+            "text": "Serbatoio olio S1",
+            "font_size": 15,
+            "italic": true,
+            "color": "#8a949e",
+            "align": "center"
+          }
+        },
+        {
+          "id": "nav_serbatoio_motore",
+          "type": "page_button",
+          "x": 40,
+          "y": 500,
+          "width": 140,
+          "height": 40,
+          "props": {
+            "page": "motore"
+          }
+        },
+        {
+          "id": "nav_serbatoio_serbatoio",
+          "type": "page_button",
+          "x": 190,
+          "y": 500,
+          "width": 140,
+          "height": 40,
+          "props": {
+            "page": "serbatoio"
+          }
+        },
+        {
+          "id": "nav_serbatoio_trend",
+          "type": "page_button",
+          "x": 340,
+          "y": 500,
+          "width": 140,
+          "height": 40,
+          "props": {
+            "page": "trend"
+          }
+        }
+      ]
+    },
+    {
+      "id": "trend",
+      "title": "Trend",
+      "height": 620,
+      "widgets": [
+        {
+          "id": "txt_trend_title",
+          "type": "text",
+          "x": 40,
+          "y": 10,
+          "width": 500,
+          "height": 40,
+          "props": {
+            "text": "Andamento processo",
+            "font_size": 20,
+            "bold": true
+          }
+        },
+        {
+          "id": "trend_tank",
+          "type": "trend",
+          "x": 40,
+          "y": 60,
+          "width": 880,
+          "height": 230,
+          "label": "Serbatoio",
+          "props": {
+            "series": [
+              {
+                "tag": "Tank_Level",
+                "color": "#1abc9c"
+              },
+              {
+                "tag": "Temperature",
+                "color": "#f5b041"
+              }
+            ],
+            "span_s": 300
+          }
+        },
+        {
+          "id": "trend_speed",
+          "type": "trend",
+          "x": 40,
+          "y": 310,
+          "width": 880,
+          "height": 230,
+          "label": "Motore",
+          "props": {
+            "series": [
+              {
+                "tag": "Speed_Setpoint",
+                "color": "#af7ac5"
+              },
+              {
+                "tag": "Speed_Actual",
+                "color": "#3fa7ff"
+              }
+            ],
+            "span_s": 300,
+            "y_min": 0
+          }
+        },
+        {
+          "id": "nav_trend_motore",
+          "type": "page_button",
+          "x": 40,
+          "y": 560,
+          "width": 140,
+          "height": 40,
+          "props": {
+            "page": "motore"
+          }
+        },
+        {
+          "id": "nav_trend_serbatoio",
+          "type": "page_button",
+          "x": 190,
+          "y": 560,
+          "width": 140,
+          "height": 40,
+          "props": {
+            "page": "serbatoio"
+          }
+        },
+        {
+          "id": "nav_trend_trend",
+          "type": "page_button",
+          "x": 340,
+          "y": 560,
+          "width": 140,
+          "height": 40,
+          "props": {
+            "page": "trend"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -10,13 +10,25 @@ from loguru import logger
 from scada_core.config import ConfigFile
 from scada_core.errors import ConfigError
 from scada_core.logging_setup import setup_logging
-from scada_core.sources import available_sources, create_source, load_registry
+from scada_core.sources import available_sources
+
+
+def build_history(config: ConfigFile):  # type: ignore[no-untyped-def]
+    """Storico per i trend: sezione `mariadb`, con eventuali sovrascritture in `hmi.database`
+    (es. un utente di sola lettura). `hmi.history: false` lo disattiva."""
+    from .history import DbSettings, MariaDBHistory
+
+    hmi = config.section("hmi")
+    if not hmi.get("history", True):
+        return None
+    settings = {**config.section("mariadb"), **(hmi.get("database") or {})}
+    return MariaDBHistory(DbSettings.from_dict(settings))
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m hmi", description="HMI configurabile")
     parser.add_argument("-c", "--config", default="config/plant.yaml")
-    parser.add_argument("--source", choices=available_sources(), help="default: chiave 'source' della configurazione")
+    parser.add_argument("--source", choices=available_sources(), help="un unico driver per tutti i tag (default: connections.yaml)")
     parser.add_argument("--project", help="default: hmi.project della configurazione")
     parser.add_argument("--edit", action="store_true", help="apre direttamente in modalità modifica")
     args = parser.parse_args(argv)
@@ -24,37 +36,37 @@ def main(argv: list[str] | None = None) -> None:
     # Import di Qt solo qui: `--help` funziona anche senza PySide6 installato.
     from PySide6.QtWidgets import QApplication
 
-    from .bridge import SourceBridge
     from .main_window import MainWindow
     from .project import HmiProject
+    from .runtime import HmiRuntime
     from .tag_bus import TagBus
-
-    try:
-        config = ConfigFile.load(args.config)
-        setup_logging(config.section("logging"), base_dir=config.base_dir, component="hmi")
-        registry = load_registry(config)
-        project_path = config.resolve(args.project) if args.project else config.resolve(config.section("hmi").get("project"))
-        if project_path is None:
-            raise ConfigError("nessun progetto HMI: usa --project o la chiave hmi.project")
-        project = HmiProject.load(project_path)
-        source_kind = args.source or config.data.get("source", "opcua")
-        source = create_source(source_kind, registry, config)
-    except ConfigError as exc:
-        logger.error("Configurazione non valida: {}", exc)
-        sys.exit(2)
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("scada-lite HMI")
     bus = TagBus()
-    bridge = SourceBridge(source, bus)
-    bridge.start(project.tag_names())
+    try:
+        config = ConfigFile.load(args.config)
+        setup_logging(config.section("logging"), base_dir=config.base_dir, component="hmi")
+        project_path = config.resolve(args.project) if args.project else config.resolve(config.section("hmi").get("project"))
+        if project_path is None:
+            raise ConfigError("nessun progetto HMI: usa --project o la chiave hmi.project")
+        project = HmiProject.load(project_path)
+        runtime = HmiRuntime(config, bus, args.source)
+    except ConfigError as exc:
+        logger.error("Configurazione non valida: {}", exc)
+        sys.exit(2)
+
+    bus.history = build_history(config)
+    runtime.start(project.tag_names())
 
     window = MainWindow(
         bus,
-        registry,
+        runtime.registry,
         project,
-        source_label=source_kind.upper(),
-        on_project_loaded=lambda p: bridge.ensure_subscribed(p.tag_names()),
+        source_label=runtime.label,
+        on_project_loaded=lambda p: runtime.subscribe(p.tag_names()),
+        tag_config=runtime.tag_config,
+        on_tags_saved=runtime.reload,
     )
     window.resize(min(project.canvas.width + 40, 1600), min(project.canvas.height + 90, 1000))
     window.show()
@@ -63,7 +75,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         code = app.exec()
     finally:
-        bridge.stop()
+        runtime.stop()
     sys.exit(code)
 
 

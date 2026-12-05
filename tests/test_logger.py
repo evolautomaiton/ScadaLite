@@ -65,7 +65,7 @@ def test_config_from_example(config, registry):
 
 @pytest.mark.parametrize(
     "tags",
-    [{"Nope": {}}, {"Tank_Level": {"mode": "periodic"}}, {"Tank_Level": {"mode": "sometimes"}},
+    [{"Nope": {}}, {"Speed_Setpoint": {"mode": "periodic"}}, {"Tank_Level": {"mode": "sometimes"}},
      {"Tank_Level": {"deadband": -1}}],
 )
 def test_config_errors(registry, tags):
@@ -73,9 +73,29 @@ def test_config_errors(registry, tags):
         LoggerConfig.from_dict({"tags": tags}, registry)
 
 
+def without_table_rules(registry):
+    """Tabella senza colonne log*: le regole vengono solo dalla configurazione del test."""
+    from dataclasses import replace
+
+    from scada_core.models import LogSpec
+    from scada_core.registry import TagRegistry
+
+    return TagRegistry(replace(t, log=LogSpec()) for t in registry)
+
+
 def test_include_all(registry):
-    cfg = LoggerConfig.from_dict({"include_all": True, "tags": {"Tank_Level": {"enabled": False}}}, registry)
-    assert len(cfg.rules) == len(registry) and len(cfg.active_rules) == len(registry) - 1
+    plain = without_table_rules(registry)
+    cfg = LoggerConfig.from_dict({"include_all": True, "tags": {"Tank_Level": {"enabled": False}}}, plain)
+    assert len(cfg.rules) == len(plain) and len(cfg.active_rules) == len(plain) - 1
+
+
+def test_table_rules_and_yaml_override(registry):
+    cfg = LoggerConfig.from_dict({"tags": {"Temperature": {"mode": "on_change"}}}, registry)
+    rules = {r.tag: r for r in cfg.rules}
+    assert rules["Boiler_Pressure"].mode is LogMode.PERIODIC and rules["Boiler_Pressure"].interval_s == 5
+    assert rules["Temperature"].mode is LogMode.ON_CHANGE  # plant.yaml prevale sulla tabella
+    assert not rules["Motor_Start"].enabled  # log=off
+    assert "Recipe_Number" not in rules  # nessuna regola
 
 
 # ---- servizio ---------------------------------------------------------------
@@ -94,6 +114,7 @@ class FlakyStore(MemoryStore):
 
 
 def service_for(registry, store, tags, **options):
+    registry = without_table_rules(registry)
     source = MockTagSource(registry, update_interval_s=0.01, simulation={"Motor_Running": {"kind": "follow", "source": "Motor_Start"}})
     cfg = LoggerConfig.from_dict({"tags": tags, "flush_interval_s": 0.05, **options}, registry)
     return source, TagLoggerService(source, cfg, store)

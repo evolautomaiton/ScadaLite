@@ -40,6 +40,15 @@ _MODES = {
 }
 
 
+def validate_node_id(address: str) -> str:
+    """Messaggio d'errore se `address` non è un NodeId OPC UA valido ("" se va bene)."""
+    try:
+        ua.NodeId.from_string(address.strip())
+    except Exception as exc:
+        return f"NodeId non valido: {exc}"
+    return ""
+
+
 def _describe(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
 
@@ -58,16 +67,18 @@ def data_value_to_tag_value(name: str, dv: ua.DataValue) -> TagValue:
 
 
 class OpcUaTagSource(BaseTagSource):
-    def __init__(self, registry: TagRegistry, config: OpcUaConfig) -> None:
+    def __init__(self, registry: TagRegistry, config: OpcUaConfig, name: str = "") -> None:
         super().__init__(registry)
         self.config = config
+        self.name = name or config.endpoint
         self._client: Client | None = None
         self._nodes: dict[str, Node] = {}
         self._node_ids: dict[str, ua.NodeId] = {}
         self._invalid: dict[str, str] = {}
         self._names_by_node: dict[ua.NodeId, list[str]] = {}
-        self._subscription: UaSubscription | None = None
-        self._monitored: dict[ua.NodeId, int] = {}
+        # una subscription OPC UA per intervallo di aggiornamento (poll_ms dei tag)
+        self._subscriptions: dict[float, UaSubscription] = {}
+        self._monitored: dict[ua.NodeId, tuple[float, int]] = {}
         self._sub_lock = asyncio.Lock()
         self._supervisor: asyncio.Task[None] | None = None
         self._stop_event: asyncio.Event | None = None
@@ -89,6 +100,20 @@ class OpcUaTagSource(BaseTagSource):
     @classmethod
     def from_config(cls, registry: TagRegistry, config: ConfigFile) -> "OpcUaTagSource":
         return cls(registry, OpcUaConfig.from_config(config))
+
+    @classmethod
+    def from_connection(cls, registry: TagRegistry, config: ConfigFile, spec: Any) -> "OpcUaTagSource":
+        """Connessione di `connections.yaml`: sezione opcua di plant.yaml + impostazioni proprie."""
+        from scada_core.connections import driver_settings
+
+        try:
+            opcua = OpcUaConfig.from_dict(driver_settings(config, spec), config)
+        except Exception as exc:
+            raise type(exc)(f"connessione {spec.name}: {exc}") from None
+        return cls(registry, opcua, spec.name)
+
+    def poll_interval_ms(self, name: str) -> float:
+        return float(self.registry.get(name).poll_ms or self.config.publishing_interval_ms)
 
     # ---- ciclo di vita ---------------------------------------------------
     async def start(self) -> None:
@@ -127,7 +152,7 @@ class OpcUaTagSource(BaseTagSource):
                 self._attempted = True
                 backoff.reset()
                 self._set_connected(True)
-                logger.success("Connesso al server OPC UA {}", self.config.endpoint)
+                logger.success("Connesso al server OPC UA {} ({})", self.config.endpoint, self.name)
                 await self._sync_subscriptions()
                 await self._watch_connection()
             except asyncio.CancelledError:
@@ -135,7 +160,7 @@ class OpcUaTagSource(BaseTagSource):
             except Exception as exc:
                 if not self._stopping:
                     state = "persa" if self.connected else "non riuscita"
-                    logger.warning("Connessione OPC UA {} ({}): {}", state, self.config.endpoint, _describe(exc))
+                    logger.warning("Connessione OPC UA {} {} ({}): {}", self.name, state, self.config.endpoint, _describe(exc))
             self._attempted = True
             self._set_connected(False)
             self._mark_all_bad("Connessione OPC UA assente")
@@ -143,7 +168,7 @@ class OpcUaTagSource(BaseTagSource):
             if self._stopping:
                 break
             delay = backoff.next_delay()
-            logger.info("Nuovo tentativo di connessione tra {:.1f} s (tentativo {})", delay, backoff.attempt)
+            logger.info("{}: nuovo tentativo di connessione tra {:.1f} s (tentativo {})", self.name, delay, backoff.attempt)
             assert self._stop_event is not None
             try:
                 await asyncio.wait_for(self._stop_event.wait(), timeout=delay)
@@ -198,7 +223,7 @@ class OpcUaTagSource(BaseTagSource):
 
     async def _teardown(self) -> None:
         client, self._client = self._client, None
-        self._subscription = None
+        self._subscriptions.clear()
         self._monitored.clear()
         self._nodes.clear()
         if client is None:
@@ -224,9 +249,10 @@ class OpcUaTagSource(BaseTagSource):
             return
         if any(other in self._subscribers for other in self._names_by_node[node_id]):
             return  # altri tag usano lo stesso nodo
-        handle = self._monitored.pop(node_id)
-        if self._subscription is not None and self.connected:
-            self._spawn(self._unsubscribe_handle(self._subscription, handle))
+        interval, handle = self._monitored.pop(node_id)
+        subscription = self._subscriptions.get(interval)
+        if subscription is not None and self.connected:
+            self._spawn(self._unsubscribe_handle(subscription, handle))
 
     async def _unsubscribe_handle(self, subscription: UaSubscription, handle: int) -> None:
         try:
@@ -239,39 +265,43 @@ class OpcUaTagSource(BaseTagSource):
         async with self._sub_lock:
             if not self.connected or self._client is None:
                 return
-            pending: dict[ua.NodeId, str] = {}
+            pending: dict[float, dict[ua.NodeId, str]] = {}
             for name in self.subscribed_names():
                 if name in self._invalid:
                     self._dispatch(TagValue.bad(name, self._invalid[name]))
                     continue
                 node_id = self._node_ids[name]
-                if node_id not in self._monitored:
-                    pending.setdefault(node_id, name)
-            if not pending:
-                return
-            try:
-                if self._subscription is None:
-                    self._subscription = await self._client.create_subscription(self.config.publishing_interval_ms, self)
-                results = await self._subscription.subscribe_data_change(
-                    [self._nodes[name] for name in pending.values()],
-                    sampling_interval=self.config.sampling_interval_ms,
-                )
-            except Exception as exc:
-                logger.error("Creazione subscription fallita: {}", _describe(exc))
-                for node_id in pending:
-                    for name in self._names_by_node[node_id]:
-                        if name in self._subscribers:
-                            self._dispatch(TagValue.bad(name, f"subscription fallita: {_describe(exc)}"))
-                return
-            for (node_id, name), result in zip(pending.items(), results):
-                if isinstance(result, ua.StatusCode):
-                    logger.warning("Tag {} ({}): subscription rifiutata dal server: {}", name, node_id.to_string(), result.name)
-                    for alias in self._names_by_node[node_id]:
-                        if alias in self._subscribers:
-                            self._dispatch(TagValue.bad(alias, result.name))
-                else:
-                    self._monitored[node_id] = result
-            logger.debug("Monitorati {} nodi", len(self._monitored))
+                if node_id not in self._monitored and not any(node_id in group for group in pending.values()):
+                    pending.setdefault(self.poll_interval_ms(name), {})[node_id] = name
+            for interval, group in sorted(pending.items()):
+                await self._subscribe_group(interval, group)
+            logger.debug("{}: monitorati {} nodi in {} subscription", self.name, len(self._monitored), len(self._subscriptions))
+
+    async def _subscribe_group(self, interval: float, group: dict[ua.NodeId, str]) -> None:
+        """Monitored item per i nodi di `group`, nella subscription con il loro intervallo."""
+        assert self._client is not None
+        try:
+            subscription = self._subscriptions.get(interval)
+            if subscription is None:
+                subscription = await self._client.create_subscription(interval, self)
+                self._subscriptions[interval] = subscription
+            sampling = min(self.config.sampling_interval_ms, interval / 2)
+            results = await subscription.subscribe_data_change([self._nodes[name] for name in group.values()], sampling_interval=sampling)
+        except Exception as exc:
+            logger.error("{}: creazione subscription ({} ms) fallita: {}", self.name, interval, _describe(exc))
+            for node_id in group:
+                for name in self._names_by_node[node_id]:
+                    if name in self._subscribers:
+                        self._dispatch(TagValue.bad(name, f"subscription fallita: {_describe(exc)}"))
+            return
+        for (node_id, name), result in zip(group.items(), results):
+            if isinstance(result, ua.StatusCode):
+                logger.warning("Tag {} ({}): subscription rifiutata dal server: {}", name, node_id.to_string(), result.name)
+                for alias in self._names_by_node[node_id]:
+                    if alias in self._subscribers:
+                        self._dispatch(TagValue.bad(alias, result.name))
+            else:
+                self._monitored[node_id] = (interval, result)
 
     # Callback chiamate da asyncua (handler della subscription)
     def datachange_notification(self, node: Node, val: Any, data: Any) -> None:
@@ -325,3 +355,29 @@ class OpcUaTagSource(BaseTagSource):
         task = asyncio.ensure_future(coro)
         self._background.add(task)
         task.add_done_callback(self._background.discard)
+
+
+async def _probe(source: OpcUaTagSource) -> str:
+    try:
+        await source._connect()
+        assert source._client is not None
+        state = await asyncio.wait_for(source._client.nodes.server_state.read_value(), timeout=source.config.timeout_s)
+        namespaces = await asyncio.wait_for(source._client.get_namespace_array(), timeout=source.config.timeout_s)
+    finally:
+        await source._teardown()
+    try:
+        state_name = ua.ServerState(state).name
+    except ValueError:
+        state_name = str(state)
+    return f"connesso a {source.config.endpoint}: server {state_name}, {len(namespaces)} namespace"
+
+
+def probe_connection(config: ConfigFile, spec: Any) -> str:
+    """Prova di connessione (editor delle connessioni): descrizione del server o eccezione."""
+    source = OpcUaTagSource.from_connection(TagRegistry(), config, spec)
+
+    async def run() -> str:
+        source._lost_event = asyncio.Event()  # creato nel loop di asyncio.run
+        return await _probe(source)
+
+    return asyncio.run(run())
