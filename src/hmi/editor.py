@@ -46,7 +46,7 @@ from scada_core.models import TagDefinition
 from scada_core.registry import TagRegistry
 
 from .graphics import IMAGE_FILTER, project_relative
-from .project import MAX_PAGE_SIZE, MIN_PAGE_SIZE, PAGE_FITS, CanvasSpec, PageSpec, WidgetSpec
+from .project import MAX_PAGE_SIZE, MIN_PAGE_SIZE, PAGE_FITS, SCALE_LABELS, SCALE_MODES, CanvasSpec, PageSpec, WidgetSpec
 from .tag_bus import TagBus
 from .widgets import WIDGET_TYPES, HmiWidget, PropDef
 from .widgets.trend import SERIES_COLORS, normalize_series
@@ -525,6 +525,20 @@ class PropertiesDialog(QDialog):
         geo_form.addRow("Posizione", row1)
         geo_form.addRow("Dimensioni", row2)
         left.addWidget(geometry)
+
+        # visibilità condizionata (solo in esercizio)
+        conditions = QGroupBox("Visibilità in esercizio")
+        cond_form = QFormLayout(conditions)
+        self.hide_combo, self.hide_when = self._condition_row(spec.hide_tag, spec.hide_when)
+        self.disable_combo, self.disable_when = self._condition_row(spec.disable_tag, spec.disable_when)
+        cond_form.addRow("Nascondi se", self._pair(self.hide_combo, self.hide_when))
+        cond_form.addRow("Disattiva se", self._pair(self.disable_combo, self.disable_when))
+        hint = QLabel("Tag Bool facoltativi. Nascosto: l'oggetto sparisce. Disattivato: resta visibile, velato e non"
+                      " cliccabile; senza un valore valido del tag resta disattivato.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#8a949e;")
+        cond_form.addRow(hint)
+        left.addWidget(conditions)
         left.addStretch(1)
 
         # proprietà specifiche
@@ -569,6 +583,50 @@ class PropertiesDialog(QDialog):
         spin.setRange(lo, max(hi, value, lo))
         spin.setValue(value)
         return spin
+
+    def _condition_row(self, current: str | None, when: bool) -> tuple[QComboBox, QComboBox]:
+        combo = QComboBox()
+        combo.setEditable(True)
+        combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        combo.addItem(NO_TAG)
+        tags = sorted(self.registry, key=lambda t: (not t.data_type.is_bool, t.name.lower()))
+        for tag in tags:
+            if tag.data_type.is_bool or tag.data_type.is_numeric:
+                combo.addItem(tag.name)
+                if not tag.data_type.is_bool:
+                    combo.setItemData(combo.count() - 1, QColor("#8a949e"), Qt.ItemDataRole.ForegroundRole)
+        completer = QCompleter(self.registry.names(), combo)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        combo.setCompleter(completer)
+        combo.setCurrentText(current or NO_TAG)
+        state = QComboBox()
+        state.addItem("= TRUE", True)
+        state.addItem("= FALSE", False)
+        state.setCurrentIndex(0 if when else 1)
+        state.setEnabled(bool(current))
+        combo.currentTextChanged.connect(lambda text: state.setEnabled(text.strip() not in ("", NO_TAG)))
+        return combo, state
+
+    @staticmethod
+    def _pair(first: QWidget, second: QWidget) -> QWidget:
+        box = QWidget()
+        row = QHBoxLayout(box)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(first, 1)
+        row.addWidget(second)
+        return box
+
+    def _condition_tag(self, combo: QComboBox, what: str) -> str | None:
+        text = combo.currentText().strip()
+        if text in ("", NO_TAG):
+            return None
+        if text not in self.registry:
+            raise ValueError(f"Il tag {text!r} ({what}) non è presente nella tabella tag")
+        tag = self.registry.get(text)
+        if not (tag.data_type.is_bool or tag.data_type.is_numeric):
+            raise ValueError(f"Il tag {text!r} ({what}) deve essere Bool, è {tag.data_type.value}")
+        return text
 
     def _build_tag_combo(self, current: str | None) -> QComboBox:
         combo = QComboBox()
@@ -633,6 +691,8 @@ class PropertiesDialog(QDialog):
         tag_name = self.selected_tag_name()
         if tag_name is not None and tag_name not in self.registry:
             raise ValueError(f"Il tag {tag_name!r} non è presente nella tabella tag")
+        hide_tag = self._condition_tag(self.hide_combo, "nascondi se")
+        disable_tag = self._condition_tag(self.disable_combo, "disattiva se")
         schema_keys = {f.definition.key for f in self.fields}
         props = {k: v for k, v in self.spec.props.items() if k not in schema_keys}
         for prop_field in self.fields:
@@ -649,6 +709,10 @@ class PropertiesDialog(QDialog):
             tag=tag_name,
             label=self.label_edit.text(),
             props=props,
+            hide_tag=hide_tag,
+            hide_when=bool(self.hide_when.currentData()),
+            disable_tag=disable_tag,
+            disable_when=bool(self.disable_when.currentData()),
         )
 
     def accept(self) -> None:
@@ -720,6 +784,19 @@ class PageDialog(QDialog):
         self.size_info.setWordWrap(True)
         form.addRow("", self.size_info)
 
+        self.scale_combo = QComboBox()
+        self.scale_combo.addItem(f"Come il progetto — {SCALE_LABELS[canvas.scale]}", None)
+        for mode in SCALE_MODES:
+            self.scale_combo.addItem(SCALE_LABELS[mode], mode)
+        self.scale_combo.setCurrentIndex(max(0, self.scale_combo.findData(page.scale)) if page.scale else 0)
+        self.scale_combo.setToolTip("In esercizio la pagina si adatta alla finestra; in modifica resta a dimensione reale")
+        self.scale_default = QCheckBox("Usa come predefinito per tutte le pagine del progetto")
+        self.scale_default.setToolTip("Le pagine con un adattamento proprio lo mantengono")
+        scale_box = QVBoxLayout()
+        scale_box.addWidget(self.scale_combo)
+        scale_box.addWidget(self.scale_default)
+        form.addRow("Adatta allo schermo", scale_box)
+
         self.color_edit = _ColorEdit(page.background or "", canvas.background)
         self.color_edit.setToolTip("vuoto = colore del canvas del progetto")
         form.addRow("Colore di sfondo", self.color_edit)
@@ -756,7 +833,7 @@ class PageDialog(QDialog):
             self.size_info.setText(f"{len(outside)} oggetti escono dai bordi ({names}): resteranno tagliati finché non li sposti")
         else:
             self.size_info.setStyleSheet("color:#8a949e;")
-            self.size_info.setText("Pagine più grandi della finestra si scorrono con le barre laterali")
+            self.size_info.setText("Dimensione di disegno: in esercizio la pagina si adatta alla finestra secondo l'impostazione qui sotto")
 
     def widgets_outside(self) -> list[WidgetSpec]:
         w, h = self.width_spin.value(), self.height_spin.value()
@@ -776,10 +853,18 @@ class PageDialog(QDialog):
         if color and not QColor(color).isValid():
             raise ValueError(f"Colore {color!r} non valido")
         width, height = self.chosen_size()
-        values = (title, color or None, self.image_edit.text() or None, self.fit_combo.currentText(), width, height)
+        scale = self.scale_combo.currentData()
+        changed = False
+        if self.scale_default.isChecked() and scale and scale != self.canvas.scale:
+            self.canvas.scale = scale
+            changed = True
+        if self.scale_default.isChecked() or scale == self.canvas.scale:
+            scale = None  # segue il predefinito del progetto
+        values = (title, color or None, self.image_edit.text() or None, self.fit_combo.currentText(), width, height, scale)
         page = self.page
-        changed = values != (page.title, page.background, page.background_image, page.background_fit, page.width, page.height)
-        page.title, page.background, page.background_image, page.background_fit, page.width, page.height = values
+        current = (page.title, page.background, page.background_image, page.background_fit, page.width, page.height, page.scale)
+        changed = changed or values != current
+        page.title, page.background, page.background_image, page.background_fit, page.width, page.height, page.scale = values
         return changed
 
     def accept(self) -> None:

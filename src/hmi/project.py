@@ -14,6 +14,15 @@ Formato:
 }
 `props` contiene le proprietà specifiche del tipo di widget (range, colori, decimali...).
 `width`/`height` di una pagina sono facoltativi: se mancano vale la dimensione di `canvas`.
+
+Adattamento allo schermo in esercizio: `canvas.scale` (predefinito del progetto) e `scale` della
+pagina (facoltativo): "none" dimensione reale con barre di scorrimento, "fit" adatta mantenendo
+le proporzioni, "stretch" riempie la finestra.
+
+Visibilità condizionata di un widget (tag Bool facoltativi):
+  "hide_tag": "Pompa_Esclusa", "hide_when": true       nascosto quando il tag vale hide_when
+  "disable_tag": "Manuale", "disable_when": false      disattivato (non cliccabile) quando vale disable_when
+`hide_when`/`disable_when` valgono true se omessi.
 """
 
 from __future__ import annotations
@@ -44,6 +53,10 @@ class WidgetSpec:
     tag: str | None = None
     label: str = ""
     props: dict[str, Any] = field(default_factory=dict)
+    hide_tag: str | None = None          # nascosto quando il tag vale hide_when
+    hide_when: bool = True
+    disable_tag: str | None = None       # disattivato quando il tag vale disable_when
+    disable_when: bool = True
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], where: str) -> "WidgetSpec":
@@ -58,6 +71,10 @@ class WidgetSpec:
                 tag=data.get("tag") or None,
                 label=str(data.get("label", "")),
                 props=dict(data.get("props") or {}),
+                hide_tag=data.get("hide_tag") or None,
+                hide_when=_flag(data.get("hide_when", True)),
+                disable_tag=data.get("disable_tag") or None,
+                disable_when=_flag(data.get("disable_when", True)),
             )
         except KeyError as exc:
             raise ConfigError(f"{where}: campo obbligatorio mancante {exc}") from None
@@ -71,7 +88,14 @@ class WidgetSpec:
             name = item.get("tag") if isinstance(item, dict) else item
             if name and str(name) not in refs:
                 refs.append(str(name))
+        for name in self.condition_tags():
+            if name not in refs:
+                refs.append(name)
         return refs
+
+    def condition_tags(self) -> list[str]:
+        """Tag che nascondono o disattivano il widget."""
+        return [t for t in (self.hide_tag, self.disable_tag) if t]
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"id": self.id, "type": self.type}
@@ -82,7 +106,34 @@ class WidgetSpec:
             data["label"] = self.label
         if self.props:
             data["props"] = self.props
+        if self.hide_tag:
+            data["hide_tag"] = self.hide_tag
+            data["hide_when"] = self.hide_when
+        if self.disable_tag:
+            data["disable_tag"] = self.disable_tag
+            data["disable_when"] = self.disable_when
         return data
+
+
+def _flag(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() not in ("false", "0", "no", "off", "")
+    return bool(value)
+
+
+SCALE_MODES = ("none", "fit", "stretch")
+SCALE_LABELS = {
+    "none": "Nessuno (dimensione reale, barre di scorrimento)",
+    "fit": "Adatta (mantiene le proporzioni)",
+    "stretch": "Estendi (riempie la finestra)",
+}
+
+
+def _scale_mode(value: Any, default: str | None) -> str | None:
+    if value in (None, ""):
+        return default
+    mode = str(value).strip().lower()
+    return mode if mode in SCALE_MODES else default
 
 
 PAGE_FITS = ("cover", "contain", "stretch", "center", "tile")
@@ -98,6 +149,7 @@ class PageSpec:
     background_fit: str = "cover"
     width: int | None = None                 # pixel; None = dimensione del canvas del progetto
     height: int | None = None
+    scale: str | None = None                 # none | fit | stretch; None = quello del progetto
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"id": self.id, "title": self.title}
@@ -105,6 +157,8 @@ class PageSpec:
             data["width"] = self.width
         if self.height:
             data["height"] = self.height
+        if self.scale:
+            data["scale"] = self.scale
         if self.background:
             data["background"] = self.background
         if self.background_image:
@@ -136,6 +190,7 @@ class CanvasSpec:
     height: int = 640
     background: str = "#1e2329"
     grid: int = 10
+    scale: str = "fit"                       # adattamento allo schermo predefinito delle pagine
 
 
 @dataclass
@@ -167,6 +222,7 @@ class HmiProject:
             height=int(canvas_data.get("height", 640)),
             background=str(canvas_data.get("background", "#1e2329")),
             grid=max(1, int(canvas_data.get("grid", 10))),
+            scale=_scale_mode(canvas_data.get("scale"), "fit") or "fit",
         )
         pages: list[PageSpec] = []
         widget_ids: set[str] = set()
@@ -192,6 +248,7 @@ class HmiProject:
                     background_fit=fit if fit in PAGE_FITS else "cover",
                     width=_page_size(page_data.get("width"), f"{source}: pagina {page_id!r}"),
                     height=_page_size(page_data.get("height"), f"{source}: pagina {page_id!r}"),
+                    scale=_scale_mode(page_data.get("scale"), None),
                 )
             )
         if not pages:
@@ -207,6 +264,7 @@ class HmiProject:
                 "height": self.canvas.height,
                 "background": self.canvas.background,
                 "grid": self.canvas.grid,
+                "scale": self.canvas.scale,
             },
             "pages": [p.to_dict() for p in self.pages],
         }
@@ -228,6 +286,9 @@ class HmiProject:
     # ---- interrogazioni ----------------------------------------------------
     def page_size(self, page: PageSpec) -> tuple[int, int]:
         return page.width or self.canvas.width, page.height or self.canvas.height
+
+    def page_scale(self, page: PageSpec) -> str:
+        return page.scale or self.canvas.scale
 
     def page(self, page_id: str) -> PageSpec | None:
         return next((p for p in self.pages if p.id == page_id), None)
@@ -256,9 +317,10 @@ class HmiProject:
         """Aggiorna i riferimenti ai tag rinominati (tag del widget e serie dei trend)."""
         changed = 0
         for widget in self.all_widgets():
-            if widget.tag in renames:
-                widget.tag = renames[widget.tag]
-                changed += 1
+            for attr in ("tag", "hide_tag", "disable_tag"):
+                if getattr(widget, attr) in renames:
+                    setattr(widget, attr, renames[getattr(widget, attr)])
+                    changed += 1
             series = widget.props.get("series")
             if isinstance(series, list):
                 for index, item in enumerate(series):
@@ -284,6 +346,10 @@ class HmiProject:
             for name in widget.tag_refs():
                 if name not in registry:
                     problems.append(f"widget {widget.id}: tag {name!r} non presente nella tabella tag")
+            for name in widget.condition_tags():
+                tag = registry.get(name) if name in registry else None
+                if tag is not None and not (tag.data_type.is_bool or tag.data_type.is_numeric):
+                    problems.append(f"widget {widget.id}: il tag di visibilità {name!r} deve essere Bool (è {tag.data_type.value})")
             if widget.type == "page_button" and self.page(str(widget.props.get("page") or "")) is None:
                 problems.append(f"widget {widget.id}: pagina di destinazione {widget.props.get('page')!r} inesistente")
         return problems

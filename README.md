@@ -226,8 +226,18 @@ modifica le scritture sono bloccate.
 - **Proprietà pagina** (Ctrl+P, menu Pagina o tasto destro su un punto vuoto): titolo,
   **dimensioni in pixel** (con formati comuni 800×480 … 1920×1080; avviso se degli oggetti
   escono dai bordi), colore e immagine di sfondo con adattamento (`cover`, `contain`,
-  `stretch`, `center`, `tile`). Una pagina senza `width`/`height` usa quelle di `canvas`;
-  le pagine più grandi della finestra si scorrono.
+  `stretch`, `center`, `tile`). Una pagina senza `width`/`height` usa quelle di `canvas`.
+  **Adatta allo schermo**: in esercizio la pagina si scala alla finestra, *Adatta* mantenendo le
+  proporzioni (bande ai lati) o *Estendi* riempiendola; *Nessuno* la lascia a dimensione reale con
+  le barre di scorrimento. Il predefinito del progetto è `canvas.scale` (`fit` se assente); ogni
+  pagina può averne uno proprio (`scale`). In modifica la pagina è sempre a dimensione reale.
+  Visualizza → *Schermo intero* (F11) per i pannelli operatore.
+- **Visibilità in esercizio** (nelle proprietà di ogni oggetto): *Nascondi se* e *Disattiva se*
+  con un tag Bool facoltativo e il valore che attiva la condizione (TRUE o FALSE). Nascosto:
+  l'oggetto sparisce. Disattivato: resta visibile, velato e non accetta click. Se il tag non ha
+  un valore valido l'oggetto nascondibile resta visibile e quello disattivabile resta disattivato
+  (nessun comando senza sapere se è permesso). In modifica gli oggetti sono sempre visibili e
+  riportano la condizione in basso. Nel JSON: `hide_tag`, `hide_when`, `disable_tag`, `disable_when`.
 
 Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico e barra:
 
@@ -236,6 +246,7 @@ Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico 
 | **Testo** | testo su più righe con carattere, dimensione, grassetto/corsivo/sottolineato, colori, sfondo, bordo, allineamento. Se collegato a un tag, `{value}` e `{unit}` mostrano il valore (es. `Livello {value} {unit}`). |
 | **Immagine** | SVG, PNG, JPG… con adattamento e opacità. Portata sullo sfondo fa da sinottico; sopra un'immagine si possono mettere testi e comandi. |
 | **Pulsante pagina** | apre la pagina scelta (elenco delle pagine del progetto). Testo vuoto = titolo della pagina; sulla sua stessa pagina di destinazione prende il "colore pagina attiva", così una barra di navigazione copiata su ogni pagina indica dove ci si trova. |
+| **Multistato** | un tag numerico (Int, Word, DInt, Bool…) mostrato come uno degli stati programmati: per ogni stato valore, testo, colore di fondo, colore testo, colore bordo, immagine di fondo e lampeggio. Uno stato può valere per *tutti gli altri valori* (es. `Stato {value}?`). Nell'editor: *Aggiungi*, *Duplica* (copia lo stato selezionato con il valore successivo), *Copia su tutti* (porta aspetto, o aspetto e testo, dello stato selezionato su tutti gli altri, da ritoccare poi uno per uno). |
 | **Trend** | una o più serie (tag e colore), intervallo scelto dall'operatore (1 min … 24 h), cursore con ora e valori sotto il mouse, linee interrotte quando la qualità non è GOOD, tag booleani a gradino. |
 
 Testo e immagini in esercizio non intercettano i click: i comandi sottostanti restano utilizzabili.
@@ -289,7 +300,7 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 163 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 171 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 

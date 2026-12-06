@@ -2,8 +2,14 @@
 
 Per aggiungere un widget: sottoclasse di `HmiWidget` con `type_name` univoco, decorata con
 `@register_widget`, implementando `build()` (costruzione) e `on_value()` (aggiornamento).
-Binding al tag, indicazione di qualità e spostamento/ridimensionamento in modalità modifica
-sono gestiti qui.
+Binding al tag, indicazione di qualità, visibilità condizionata (hide_tag / disable_tag) e
+spostamento/ridimensionamento in modalità modifica sono gestiti qui.
+
+Visibilità condizionata, solo in esercizio (in modifica l'oggetto resta sempre visibile):
+- hide_tag: se il tag vale `hide_when` l'oggetto sparisce; se il valore non è noto o la qualità
+  non è buona resta visibile, così l'operatore lo vede;
+- disable_tag: se vale `disable_when` l'oggetto è velato e non accetta click; se il valore non è
+  noto resta disattivato, per non dare comandi senza sapere se sono permessi.
 """
 
 from __future__ import annotations
@@ -13,10 +19,10 @@ from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
 from PySide6.QtCore import QLocale, QPoint, QRect, Qt, Signal
-from PySide6.QtGui import QColor, QContextMenuEvent, QMouseEvent, QPainter, QPaintEvent, QPen, QResizeEvent
+from PySide6.QtGui import QBrush, QColor, QContextMenuEvent, QMouseEvent, QPainter, QPaintEvent, QPen, QResizeEvent
 from PySide6.QtWidgets import QLabel, QWidget
 
-from scada_core.models import TagDefinition, TagValue
+from scada_core.models import TagDefinition, TagValue, parse_bool
 from scada_core.registry import TagRegistry
 
 from ..project import WidgetSpec
@@ -126,13 +132,24 @@ class HmiWidget(QWidget):
             "background:#f39c12; color:#1e1e1e; border-radius:7px; font-weight:bold; font-size:10px;"
         )
         self._badge.resize(14, 14)
+        self._veil = _DisabledVeil(self)
+        self._veil.hide()
         self._overlay = _EditOverlay(self)
         self._overlay.hide()
+        self.hidden_by_tag = False
+        self.disabled_by_tag = False
+        self._hidden_applied = False
+        self._conditions: dict[str, TagValue | None] = {}
 
         if self.passive:
             self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         if spec.tag and tag is not None:
             bus.subscribe(spec.tag, self._on_tag_value)
+        for name in spec.condition_tags():
+            if name not in self._conditions:
+                self._conditions[name] = None
+                bus.subscribe(name, self._on_condition_value)
+        self._apply_conditions()
         self._refresh_quality()
 
     # ---- da implementare nelle sottoclassi --------------------------------
@@ -170,6 +187,15 @@ class HmiWidget(QWidget):
     def can_write(self) -> bool:
         return self.tag is not None and self.tag.writable and not self.edit_mode
 
+    def dialog_parent(self) -> QWidget:
+        """Genitore per i dialoghi: la finestra principale. Se la pagina è scalata (dentro una
+        QGraphicsView) un dialogo figlio del widget finirebbe dentro la scena, scalato e tagliato."""
+        proxy = self.window().graphicsProxyWidget()
+        scene = proxy.scene() if proxy is not None else None
+        if scene is not None and scene.views():
+            return scene.views()[0].window()
+        return self
+
     def write(self, value: Any) -> None:
         if self.can_write and self.spec.tag:
             self.bus.write(self.spec.tag, value)
@@ -190,7 +216,7 @@ class HmiWidget(QWidget):
             problem = f"qualità {self.value.quality.value}" + (f": {self.value.status}" if self.value.status else "")
         else:
             problem = ""
-        problem = "\n".join(p for p in (problem, self.config_problem()) if p)
+        problem = "\n".join(p for p in (problem, self.config_problem(), self._condition_problem()) if p)
         self._badge.setVisible(bool(problem))
         self._badge.setToolTip(problem)
         self._badge.raise_()
@@ -200,6 +226,56 @@ class HmiWidget(QWidget):
     def detach(self) -> None:
         if self.spec.tag and self.tag is not None:
             self.bus.unsubscribe(self.spec.tag, self._on_tag_value)
+        for name in self._conditions:
+            self.bus.unsubscribe(name, self._on_condition_value)
+
+    # ---- visibilità condizionata --------------------------------------------
+    def _on_condition_value(self, value: TagValue) -> None:
+        if value.name in self._conditions:
+            self._conditions[value.name] = value
+            self._apply_conditions()
+            self._refresh_quality()
+
+    def _condition(self, name: str | None, when: bool) -> bool | None:
+        """True/False se il tag vale/non vale `when`; None se non c'è un valore buono."""
+        if not name:
+            return False
+        value = self._conditions.get(name)
+        if value is None or not value.is_good or value.value is None:
+            return None
+        raw = value.value
+        try:
+            state = parse_bool(raw) if isinstance(raw, str) else bool(raw)
+        except ValueError:
+            return None
+        return state == when
+
+    def _apply_conditions(self) -> None:
+        hide = self._condition(self.spec.hide_tag, self.spec.hide_when)
+        disable = self._condition(self.spec.disable_tag, self.spec.disable_when)
+        self.hidden_by_tag = hide is True
+        self.disabled_by_tag = disable is not False   # valore sconosciuto: disattivato
+        active = not self.edit_mode
+        hide = active and self.hidden_by_tag
+        if hide != self._hidden_applied:  # solo se cambia: un widget senza genitore non va mostrato
+            self._hidden_applied = hide
+            self.setVisible(not hide)
+        self.setEnabled(not (active and self.disabled_by_tag))
+        self._veil.setVisible(active and self.disabled_by_tag)
+        if self._veil.isVisible():
+            self._veil.raise_()
+            self._badge.raise_()
+
+    def _condition_problem(self) -> str:
+        problems = []
+        for label, name in (("visibilità", self.spec.hide_tag), ("attivazione", self.spec.disable_tag)):
+            if not name:
+                continue
+            if self.registry is not None and name not in self.registry:
+                problems.append(f"tag di {label} {name!r} non presente nella tabella tag")
+            elif self._condition(name, True) is None:
+                problems.append(f"tag di {label} {name!r} senza valore valido" + (": oggetto disattivato" if label == "attivazione" else ""))
+        return "\n".join(problems)
 
     # ---- modalità modifica ------------------------------------------------
     def set_edit_mode(self, enabled: bool, grid: int = 10) -> None:
@@ -207,6 +283,7 @@ class HmiWidget(QWidget):
         if self.passive:
             self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not enabled)
         self._overlay.grid = max(1, grid)
+        self._apply_conditions()
         self._overlay.setVisible(enabled)
         self._overlay.raise_()
         self._badge.raise_()
@@ -231,12 +308,26 @@ class HmiWidget(QWidget):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._overlay.setGeometry(self.rect())
+        self._veil.setGeometry(self.rect())
         self._badge.move(self.width() - self._badge.width() - 1, 1)
 
     def commit_geometry(self) -> None:
         geo = self.geometry()
         self.spec.x, self.spec.y, self.spec.width, self.spec.height = geo.x(), geo.y(), geo.width(), geo.height()
         self.geometry_edited.emit(self)
+
+
+class _DisabledVeil(QWidget):
+    """Velo sopra un oggetto disattivato da tag: lo scurisce e lo tratteggia."""
+
+    def __init__(self, owner: QWidget) -> None:
+        super().__init__(owner)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(20, 24, 28, 150))
+        painter.fillRect(self.rect(), QBrush(QColor(255, 255, 255, 28), Qt.BrushStyle.BDiagPattern))
 
 
 class _EditOverlay(QWidget):
@@ -323,6 +414,18 @@ class _EditOverlay(QWidget):
         painter.fillRect(self.width() - self.HANDLE, self.height() - self.HANDLE, self.HANDLE, self.HANDLE, accent)
         painter.setPen(QColor("#ffffff"))
         painter.drawText(self.rect().adjusted(3, 2, 0, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, self.owner.spec.id)
+        spec = self.owner.spec
+        notes = []
+        if spec.hide_tag:
+            notes.append(f"nascosto se {spec.hide_tag}={'1' if spec.hide_when else '0'}")
+        if spec.disable_tag:
+            notes.append(f"disattivo se {spec.disable_tag}={'1' if spec.disable_when else '0'}")
+        if notes:
+            font = painter.font()
+            font.setPointSizeF(max(6.0, font.pointSizeF() - 2))
+            painter.setFont(font)
+            painter.setPen(QColor("#9ad0ff"))
+            painter.drawText(self.rect().adjusted(3, 0, -self.HANDLE, -2), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom, "  ".join(notes))
 
 
 class UnknownWidget(HmiWidget):

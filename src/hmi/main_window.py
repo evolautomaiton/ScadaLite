@@ -10,6 +10,7 @@ from loguru import logger
 from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QAction,
+    QResizeEvent,
     QColor,
     QContextMenuEvent,
     QDragEnterEvent,
@@ -25,12 +26,16 @@ from PySide6.QtWidgets import (
     QDialog,
     QDockWidget,
     QFileDialog,
+    QFrame,
+    QGraphicsScene,
+    QGraphicsView,
     QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QStackedWidget,
     QTabWidget,
     QToolBar,
     QWidget,
@@ -358,6 +363,89 @@ class PageCanvas(QWidget):
                     painter.drawPoint(x, y)
 
 
+class PageHost(QStackedWidget):
+    """Contenitore di una pagina in una scheda.
+
+    In modifica, o con adattamento "none", la pagina sta in un'area a scorrimento a dimensione
+    reale. In esercizio con "fit"/"stretch" passa in una QGraphicsView che la scala alla finestra:
+    gli oggetti restano interattivi (click, inserimento valori) e i testi restano nitidi.
+    """
+
+    BACKGROUND = "#161b20"
+
+    def __init__(self, canvas: PageCanvas) -> None:
+        super().__init__()
+        self.canvas = canvas
+        self.scroll = QScrollArea()
+        self.scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.scroll.setStyleSheet(f"QScrollArea {{ background:{self.BACKGROUND}; border:none; }}")
+        self.scroll.setWidget(canvas)
+        self.scene = QGraphicsScene(self)
+        self.view = QGraphicsView(self.scene)
+        self.view.setFrameShape(QFrame.Shape.NoFrame)
+        self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.view.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.view.setBackgroundBrush(QColor(self.BACKGROUND))
+        self.view.setRenderHints(
+            QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing | QPainter.RenderHint.SmoothPixmapTransform
+        )
+        self.addWidget(self.scroll)
+        self.addWidget(self.view)
+        self._proxy = None
+        self.mode = "none"
+
+    @property
+    def scaled(self) -> bool:
+        return self._proxy is not None
+
+    def update_mode(self) -> None:
+        """Sceglie contenitore e scala in base a modalità modifica e adattamento della pagina."""
+        canvas = self.canvas
+        mode = "none" if canvas.edit_mode else canvas.project.page_scale(canvas.page)
+        self.mode = mode
+        if mode == "none":
+            if self._proxy is not None:
+                self._proxy.setWidget(None)
+                self.scene.removeItem(self._proxy)
+                self._proxy = None
+                self.scroll.setWidget(canvas)
+                canvas.show()
+            self.setCurrentWidget(self.scroll)
+            return
+        if self._proxy is None:
+            self.scroll.takeWidget()
+            self._proxy = self.scene.addWidget(canvas)
+        self.setCurrentWidget(self.view)
+        self.fit()
+
+    def fit(self) -> None:
+        if self._proxy is None:
+            return
+        width, height = self.canvas.width(), self.canvas.height()
+        self.scene.setSceneRect(0, 0, width, height)
+        area = self.view.viewport().size()
+        if width <= 0 or height <= 0 or area.width() <= 0 or area.height() <= 0:
+            return
+        sx, sy = area.width() / width, area.height() / height
+        if self.mode == "fit":
+            sx = sy = min(sx, sy)
+        self.view.resetTransform()
+        self.view.scale(sx, sy)
+
+    def scale_factors(self) -> tuple[float, float]:
+        transform = self.view.transform() if self.scaled else None
+        return (transform.m11(), transform.m22()) if transform is not None else (1.0, 1.0)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.fit()
+
+    def showEvent(self, event) -> None:  # type: ignore[no-untyped-def]
+        super().showEvent(event)
+        self.fit()
+
+
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -446,6 +534,9 @@ class MainWindow(QMainWindow):
         self.alarms_action.setText("&Allarmi")
         self.alarms_action.setShortcut(QKeySequence("F8"))
         view_menu.addAction(self.alarms_action)
+        view_menu.addSeparator()
+        self.fullscreen_action = self._add_action(view_menu, "Schermo &intero", QKeySequence("F11"), self.set_fullscreen)
+        self.fullscreen_action.setCheckable(True)
 
         edit_menu = self.menuBar().addMenu("&Modifica")
         self.properties_action = self._add_action(
@@ -527,7 +618,10 @@ class MainWindow(QMainWindow):
     def _build_pages(self) -> None:
         for canvas in self.canvases:
             canvas.detach()
+        hosts = [self.tabs.widget(i) for i in range(self.tabs.count())]
         self.tabs.clear()
+        for host in hosts:
+            host.deleteLater()
         self.canvases = []
         for page in self.project.pages:
             self._add_page_tab(page)
@@ -548,18 +642,33 @@ class MainWindow(QMainWindow):
         canvas.page_changed.connect(lambda c=canvas: self._on_page_changed(c))
         canvas.navigate.connect(self.show_page)
         canvas.new_page_requested.connect(self.new_page)
-        scroll = QScrollArea()
-        scroll.setWidget(canvas)
-        scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        scroll.setStyleSheet("QScrollArea { background:#161b20; border:none; }")
+        host = PageHost(canvas)
         index = len(self.canvases) if index is None else index
         self.canvases.insert(index, canvas)
-        self.tabs.insertTab(index, scroll, page.title)
+        self.tabs.insertTab(index, host, page.title)
+        host.update_mode()
         return canvas
+
+    def host(self, canvas: PageCanvas) -> PageHost:
+        return self.tabs.widget(self.canvases.index(canvas))  # type: ignore[return-value]
+
+    def _update_hosts(self) -> None:
+        for index in range(self.tabs.count()):
+            host = self.tabs.widget(index)
+            if isinstance(host, PageHost):
+                host.update_mode()
+
+    def set_fullscreen(self, enabled: bool) -> None:
+        self.fullscreen_action.setChecked(enabled)
+        if enabled:
+            self.showFullScreen()
+        else:
+            self.showNormal()
 
     def _on_page_changed(self, canvas: PageCanvas) -> None:
         self.tabs.setTabText(self.canvases.index(canvas), canvas.page.title)
         self._refresh_page_links()
+        self._update_hosts()  # dimensioni o adattamento cambiati (anche il predefinito del progetto)
 
     def _refresh_page_links(self) -> None:
         for canvas in self.canvases:
@@ -620,9 +729,9 @@ class MainWindow(QMainWindow):
         canvas.detach()
         self.canvases.pop(index)
         self.project.pages.remove(canvas.page)
-        scroll = self.tabs.widget(index)
+        host = self.tabs.widget(index)
         self.tabs.removeTab(index)
-        scroll.deleteLater()
+        host.deleteLater()
         self._refresh_page_links()
         self._mark_dirty()
         self._update_edit_actions()
@@ -693,6 +802,7 @@ class MainWindow(QMainWindow):
     def set_edit_mode(self, enabled: bool) -> None:
         for canvas in self.canvases:
             canvas.set_edit_mode(enabled)
+        self._update_hosts()
         self.edit_action.setChecked(enabled)
         self.palette_dock.setVisible(enabled)
         self.edit_toolbar.setVisible(enabled)
@@ -721,9 +831,9 @@ class MainWindow(QMainWindow):
         if canvas is None or not self.edit_mode:
             return None
         widget = canvas.add_widget(type_name)
-        scroll = self.tabs.currentWidget()
-        if isinstance(scroll, QScrollArea):
-            scroll.ensureWidgetVisible(widget)
+        host = self.tabs.currentWidget()
+        if isinstance(host, PageHost):
+            host.scroll.ensureWidgetVisible(widget)
         return widget
 
     def _on_selected(self, action: Callable[[PageCanvas], object]) -> None:

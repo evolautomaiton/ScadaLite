@@ -75,7 +75,7 @@ class ButtonWidget(HmiWidget):
         message = self.prop("confirm")
         if not message:
             return True
-        answer = QMessageBox.question(self, "Conferma comando", str(message))
+        answer = QMessageBox.question(self.dialog_parent(), "Conferma comando", str(message))
         return answer == QMessageBox.StandardButton.Yes
 
     def on_value(self, value: TagValue) -> None:

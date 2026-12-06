@@ -674,3 +674,172 @@ def test_page_button_properties_dialog_lists_pages(bus, registry, tmp_path):
     assert spec.props["page"] == "serbatoio" and not dialog.uses_tag
     new = canvas.replace_widget(button, spec)
     assert new.button.text() == "Serbatoio" and not new.config_problem()
+
+
+# ---- visibilità condizionata -------------------------------------------------
+def _conditional(bus, registry, **fields):
+    spec = WidgetSpec(id="cmd", type="button", x=10, y=10, width=120, height=40, tag="Motor_Start", **fields)
+    return create_widget(spec, bus, registry)
+
+
+def test_conditions_roundtrip_rename_and_refs(tmp_path):
+    project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
+    spec = project.pages[0].widgets[0]
+    spec.hide_tag, spec.hide_when = "Alarm_Active", False
+    spec.disable_tag = "Motor_Running"
+    project.pages[0].scale = "stretch"
+    project.canvas.scale = "none"
+    loaded = HmiProject.load(project.save(tmp_path / "p.json"))
+    again = loaded.pages[0].widgets[0]
+    assert (again.hide_tag, again.hide_when, again.disable_tag, again.disable_when) == ("Alarm_Active", False, "Motor_Running", True)
+    assert loaded.page_scale(loaded.pages[0]) == "stretch" and loaded.page_scale(loaded.pages[1]) == "none"
+    assert {"Alarm_Active", "Motor_Running"} <= set(again.tag_refs())
+    assert again.id in loaded.widgets_using("Alarm_Active")
+    assert loaded.rename_tags({"Alarm_Active": "Allarme"}) >= 1 and again.hide_tag == "Allarme"
+    # senza chiavi: nessuna condizione, adattamento "fit"
+    plain = HmiProject.from_dict({"pages": [{"id": "a", "widgets": [{"id": "w", "type": "led"}]}]})
+    assert plain.pages[0].widgets[0].condition_tags() == [] and plain.page_scale(plain.pages[0]) == "fit"
+    assert "hide_tag" not in plain.pages[0].widgets[0].to_dict()
+
+
+def test_hide_tag_hides_only_in_operation(bus, registry, qapp):
+    from PySide6.QtWidgets import QWidget
+
+    parent = QWidget()
+    widget = _conditional(bus, registry, hide_tag="Alarm_Active")
+    widget.setParent(parent)
+    parent.show()
+    assert widget.isVisible()                      # valore sconosciuto: resta visibile
+    publish(bus, "Alarm_Active", True)
+    assert not widget.isVisible() and widget.hidden_by_tag
+    widget.set_edit_mode(True)
+    assert widget.isVisible()                      # in modifica sempre visibile
+    widget.set_edit_mode(False)
+    assert not widget.isVisible()
+    publish(bus, "Alarm_Active", False)
+    assert widget.isVisible()
+    publish(bus, "Alarm_Active", True, Quality.BAD)
+    assert widget.isVisible()                      # qualità non buona: visibile
+
+
+def test_disable_tag_blocks_clicks(bus, registry):
+    writes = bus._writer.writes
+    widget = _conditional(bus, registry, disable_tag="Motor_Running", disable_when=False)
+    assert not widget.isEnabled()                  # valore sconosciuto: disattivato
+    assert "attivazione" in widget._badge.toolTip()
+    publish(bus, "Motor_Running", False)
+    assert not widget.isEnabled() and widget._veil.isVisibleTo(widget)
+    publish(bus, "Motor_Running", True)
+    assert widget.isEnabled() and not widget._veil.isVisibleTo(widget)
+    widget.button.pressed.emit()
+    assert writes[-1] == ("Motor_Start", True)
+    publish(bus, "Motor_Running", False)
+    widget.set_edit_mode(True)
+    assert widget.isEnabled() and not widget._veil.isVisibleTo(widget)
+    widget.detach()
+    publish(bus, "Motor_Running", True)
+    assert widget._conditions["Motor_Running"].value is False   # non più iscritto
+
+
+def test_condition_on_missing_tag_is_reported(bus, registry):
+    widget = _conditional(bus, registry, disable_tag="Ghost")
+    assert not widget.isEnabled() and "non presente" in widget._badge.toolTip()
+    project = HmiProject.from_dict({"pages": [{"id": "a", "widgets": [
+        {"id": "w", "type": "led", "tag": "Motor_Running", "hide_tag": "Ghost", "disable_tag": "Tank_Level"}]}]})
+    problems = project.validate(registry, WIDGET_TYPES)
+    assert any("Ghost" in p for p in problems) and not any("Tank_Level" in p for p in problems)
+
+
+def test_properties_dialog_conditions(bus, registry, tmp_path):
+    from hmi.editor import PropertiesDialog
+
+    window = _window(bus, registry, tmp_path)
+    canvas = window.canvases[0]
+    led = canvas.widgets[0]
+    dialog = PropertiesDialog(led.spec, registry, canvas.taken_ids(), (960, 560))
+    assert not dialog.hide_when.isEnabled()
+    dialog.hide_combo.setCurrentText("Alarm_Active")
+    assert dialog.hide_when.isEnabled()
+    dialog.hide_when.setCurrentIndex(1)
+    dialog.disable_combo.setCurrentText("Motor_Running")
+    spec = dialog.build_spec()
+    assert (spec.hide_tag, spec.hide_when, spec.disable_tag, spec.disable_when) == ("Alarm_Active", False, "Motor_Running", True)
+    dialog.disable_combo.setCurrentText("Ghost")
+    with pytest.raises(ValueError, match="Ghost"):
+        dialog.build_spec()
+
+
+# ---- adattamento allo schermo ------------------------------------------------
+def test_page_scales_to_window_in_operation(bus, registry, tmp_path):
+    from hmi.main_window import PageHost
+
+    window = _window(bus, registry, tmp_path)
+    window.resize(700, 500)
+    window.show()
+    window.set_edit_mode(False)
+    QApplication.processEvents()
+    host = window.tabs.currentWidget()
+    canvas = window.canvases[0]
+    assert isinstance(host, PageHost) and host.scaled and host.currentWidget() is host.view
+    sx, sy = host.scale_factors()
+    area = host.view.viewport().size()
+    assert sx == sy < 1 and abs(min(area.width() / canvas.width(), area.height() / canvas.height()) - sx) < 1e-6
+
+    window.resize(1400, 1000)                      # finestra più grande: si ingrandisce
+    QApplication.processEvents()
+    assert host.scale_factors()[0] > 1
+
+    canvas.page.scale = "stretch"
+    host.update_mode()
+    sx, sy = host.scale_factors()
+    assert abs(sx - host.view.viewport().width() / canvas.width()) < 1e-6 and sx != sy
+
+    canvas.page.scale = "none"
+    host.update_mode()
+    assert not host.scaled and host.scroll.widget() is canvas
+
+    canvas.page.scale = None
+    window.set_edit_mode(True)                     # in modifica: dimensione reale, scorrimento
+    assert not host.scaled and host.scroll.widget() is canvas and host.scale_factors() == (1.0, 1.0)
+    window.set_edit_mode(False)
+    assert host.scaled and canvas.graphicsProxyWidget() is not None
+
+
+def test_scaled_page_widgets_stay_clickable_and_dialogs_use_main_window(bus, registry, tmp_path):
+    from PySide6.QtTest import QTest
+
+    window = _window(bus, registry, tmp_path)
+    window.resize(600, 420)
+    window.show()
+    window.set_edit_mode(False)
+    QApplication.processEvents()
+    host = window.tabs.currentWidget()
+    canvas = window.canvases[0]
+    button = next(w for w in canvas.widgets if w.type_name == "button" and w.can_write)
+    assert button.dialog_parent() is window
+    writes = bus._writer.writes
+    count = len(writes)
+    center = button.geometry().center()
+    pos = host.view.mapFromScene(button.mapTo(canvas, button.button.geometry().center()).toPointF())
+    QTest.mousePress(host.view.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    QTest.mouseRelease(host.view.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    QApplication.processEvents()
+    assert len(writes) > count and writes[count][0] == button.spec.tag, center
+
+
+def test_page_dialog_scale_and_project_default(tmp_path, qapp):
+    from hmi.editor import PageDialog
+
+    project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
+    page = project.page("motore")
+    dialog = PageDialog(page, project.canvas, tmp_path)
+    assert dialog.scale_combo.currentData() is None
+    dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData("stretch"))
+    assert dialog.apply() and page.scale == "stretch"
+    dialog = PageDialog(page, project.canvas, tmp_path)
+    assert dialog.scale_combo.currentData() == "stretch"
+    dialog.scale_combo.setCurrentIndex(dialog.scale_combo.findData("none"))
+    dialog.scale_default.setChecked(True)
+    assert dialog.apply() and project.canvas.scale == "none" and page.scale is None
+    assert project.page_scale(project.page("trend")) == "none"
+
