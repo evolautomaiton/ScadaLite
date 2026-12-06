@@ -9,7 +9,8 @@
 #   --no-zip       non crea lo .zip accanto alla cartella
 #   --config DIR   configurazione da includere (default: config, cioè quella attuale)
 #
-# Contenuto: installa.bat, scada.bat, disinstalla.bat, LEGGIMI.txt, LICENZA.txt, EULA.txt, licenze\, tools\, config\, sql\,
+# Contenuto: installa.bat, scada.bat, disinstalla.bat, LEGGIMI.txt, MANUALE_ACCESSO_REMOTO.txt, LICENZA.txt, EULA.txt,
+# licenze\, tools\, config\ (senza credenziali, utenti remoti e certificati), sql\,
 # pacchetti\ (scada-lite + dipendenze per Windows 64 bit, Python 3.12), python\ (installer).
 
 set -euo pipefail
@@ -29,7 +30,7 @@ while [[ $# -gt 0 ]]; do
         --no-python) with_python=0 ;;
         --no-zip) with_zip=0 ;;
         --config) CONFIG_SRC="$(cd "$2" && pwd)"; shift ;;
-        -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "opzione sconosciuta: $1" >&2; exit 2 ;;
         *) OUT="$(realpath -m "$1")" ;;
     esac
@@ -59,6 +60,7 @@ for f in installa.bat scada.bat disinstalla.bat; do
     to_windows "$HERE/$f" "$OUT/$f"
 done
 to_windows "$HERE/LEGGIMI.txt" "$OUT/LEGGIMI.txt" bom
+to_windows "$ROOT/docs/Manuale_accesso_remoto.md" "$OUT/MANUALE_ACCESSO_REMOTO.txt" bom
 to_windows "$ROOT/src/hmi/legal/licenza.txt" "$OUT/LICENZA.txt" bom
 to_windows "$ROOT/src/hmi/legal/eula.txt" "$OUT/EULA.txt" bom
 mkdir -p "$OUT/licenze"   # licenze GNU delle librerie di terze parti (Qt/PySide6, asyncua, python-can)
@@ -70,9 +72,15 @@ cp "$ROOT"/sql/*.sql "$OUT/sql/"
 
 echo "== configurazione da $CONFIG_SRC"
 mkdir -p "$OUT/config"
-(cd "$CONFIG_SRC" && find . -type f ! -name '*.bak' ! -name '*.tmp' ! -name '*.local.yaml' ! -name 'ambiente.env' \
-    -exec cp --parents {} "$OUT/config/" \;)
+# mai nel pacchetto: credenziali (ambiente.env), utenti remoti (hash delle password e segreti TOTP)
+# e certificato dell'accesso remoto con la sua chiave privata (ogni impianto genera il proprio)
+(cd "$CONFIG_SRC" && find . -path ./remote_tls -prune -o -type f ! -name '*.bak' ! -name '*.tmp' ! -name '*.local.yaml' \
+    ! -name 'ambiente.env' ! -name 'remote_users.yaml' -exec cp --parents {} "$OUT/config/" \;)
 to_windows "$HERE/ambiente.env.esempio" "$OUT/config/ambiente.env.esempio"
+if [[ -f "$OUT/config/plant.yaml" ]]; then   # accesso remoto spento: si accende sul PC dell'impianto
+    PYTHONPATH="$ROOT/src" "$PY" -c 'import sys; from web_remote.control import set_enabled; set_enabled(sys.argv[1], False)' \
+        "$OUT/config/plant.yaml"
+fi
 
 echo "== pacchetto scada-lite"
 WHEEL_DIR="$(mktemp -d)"

@@ -37,7 +37,8 @@ CONFIGURAZIONE DELL'IMPIANTO
   config\connections.yaml   PLC e driver (si modifica anche dall'HMI: Modifica > Tag e connessioni)
   config\tags.csv           tabella tag (idem; si apre anche con Excel)
   config\hmi_project.json   pagine dell'HMI (si modifica dall'HMI in modalità modifica)
-  config\plant.yaml         impostazioni generali: sicurezza OPC UA, database, log
+  config\plant.yaml         impostazioni generali: sicurezza OPC UA, database, log, accesso remoto
+  config\remote_users.yaml  utenti dell'accesso remoto (creato da Gestione remota; non copiarlo)
 
 Certificati OPC UA (se nel PLC la sicurezza è attiva): cartella pki, vedi plant.yaml, sezione opcua.security.
 
@@ -57,8 +58,26 @@ Dalle icone del menu Start > SCADA, oppure da cmd in questa cartella:
   scada stop                 ferma tutto in modo ordinato
   scada status               processi, PLC e database raggiungibili
   scada logs [daemon|hmi|sim]   log in tempo reale (Ctrl+C per uscire)
+  scada remoto               finestra Gestione remota (utenti e servizio di accesso remoto)
 
 I log sono nella cartella logs.
+
+ACCESSO REMOTO
+
+Visualizzazione dell'impianto da browser o da telefono (app), in HTTPS, con utenti a ruoli
+(visualizzatore / operatore), password e codice dell'app di autenticazione. È spento finché
+non lo si accende. Tutto si fa dalla finestra Gestione remota (menu Start > SCADA >
+"SCADA - Gestione remota", oppure dall'HMI in modalità modifica: Modifica > Gestione remota):
+  1. scheda Utenti: Nuovo utente, poi far inquadrare il codice QR con l'app sul telefono;
+  2. scheda Servizio: Avvia servizio (si accende anche l'accesso remoto in plant.yaml);
+  3. comunicare agli utenti l'indirizzo indicato, es. https://192.168.1.10:8443
+Istruzioni complete per utenti e amministratore: MANUALE_ACCESSO_REMOTO.txt.
+
+Firewall: perché gli altri PC e i telefoni raggiungano il servizio, serve una regola in
+entrata per la porta TCP 8443, solo per le reti Privata/Dominio (Windows Defender Firewall >
+Impostazioni avanzate > Regole connessioni in entrata > Nuova regola > Porta > TCP 8443).
+Non aprire la porta verso Internet sul router: da fuori si entra con la VPN.
+
 
 DRIVER DEI PLC
 
