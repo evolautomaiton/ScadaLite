@@ -23,6 +23,9 @@ Visibilità condizionata di un widget (tag Bool facoltativi):
   "hide_tag": "Pompa_Esclusa", "hide_when": true       nascosto quando il tag vale hide_when
   "disable_tag": "Manuale", "disable_when": false      disattivato (non cliccabile) quando vale disable_when
 `hide_when`/`disable_when` valgono true se omessi.
+
+Macro (sequenze di comandi sui tag, vedi `macros.py`): elenco "macros" del progetto; una pagina
+le avvia con "on_open" / "on_close", l'oggetto macro_button a comando, una condizione come evento.
 """
 
 from __future__ import annotations
@@ -38,6 +41,8 @@ import yaml
 from scada_core.config import load_structured_file, replace_file
 from scada_core.errors import ConfigError
 from scada_core.registry import TagRegistry
+
+from .macros import MacroSpec
 
 FORMAT_VERSION = 1
 
@@ -170,6 +175,8 @@ class PageSpec:
     width: int | None = None                 # pixel; None = dimensione del canvas del progetto
     height: int | None = None
     scale: str | None = None                 # none | fit | stretch; None = quello del progetto
+    on_open: str | None = None               # macro eseguita all'apertura della pagina
+    on_close: str | None = None              # macro eseguita lasciando la pagina
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"id": self.id, "title": self.title}
@@ -184,6 +191,10 @@ class PageSpec:
         if self.background_image:
             data["background_image"] = self.background_image
             data["background_fit"] = self.background_fit
+        if self.on_open:
+            data["on_open"] = self.on_open
+        if self.on_close:
+            data["on_close"] = self.on_close
         data["widgets"] = [w.to_dict() for w in self.widgets]
         return data
 
@@ -219,6 +230,7 @@ class HmiProject:
     pages: list[PageSpec]
     canvas: CanvasSpec = field(default_factory=CanvasSpec)
     path: Path | None = None
+    macros: list[MacroSpec] = field(default_factory=list)
 
     # ---- I/O ----------------------------------------------------------------
     @classmethod
@@ -269,14 +281,22 @@ class HmiProject:
                     width=_page_size(page_data.get("width"), f"{source}: pagina {page_id!r}"),
                     height=_page_size(page_data.get("height"), f"{source}: pagina {page_id!r}"),
                     scale=_scale_mode(page_data.get("scale"), None),
+                    on_open=page_data.get("on_open") or None,
+                    on_close=page_data.get("on_close") or None,
                 )
             )
         if not pages:
             raise ConfigError(f"{source}: il progetto non contiene pagine")
-        return cls(name=str(data.get("name", "HMI")), pages=pages, canvas=canvas)
+        macros: list[MacroSpec] = []
+        for m_index, macro_data in enumerate(data.get("macros") or []):
+            macro = MacroSpec.from_dict(macro_data, f"{source}: macro #{m_index + 1}")
+            if any(m.id == macro.id for m in macros):
+                raise ConfigError(f"{source}: id macro duplicato {macro.id!r}")
+            macros.append(macro)
+        return cls(name=str(data.get("name", "HMI")), pages=pages, canvas=canvas, macros=macros)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data = {
             "name": self.name,
             "version": FORMAT_VERSION,
             "canvas": {
@@ -288,6 +308,9 @@ class HmiProject:
             },
             "pages": [p.to_dict() for p in self.pages],
         }
+        if self.macros:
+            data["macros"] = [m.to_dict() for m in self.macros]
+        return data
 
     def save(self, path: str | Path | None = None) -> Path:
         target = Path(path).resolve() if path else self.path
@@ -310,6 +333,18 @@ class HmiProject:
     def page_scale(self, page: PageSpec) -> str:
         return page.scale or self.canvas.scale
 
+    def macro(self, macro_id: str | None) -> MacroSpec | None:
+        return next((m for m in self.macros if m.id == macro_id), None)
+
+    def macro_users(self, macro_id: str) -> list[str]:
+        """Chi avvia la macro: pulsanti, pagine, altre macro (per avvisare prima di eliminarla)."""
+        users = [f"pulsante {w.id}" for w in self.all_widgets() if w.type == "macro_button" and w.props.get("macro") == macro_id]
+        for page in self.pages:
+            if macro_id in (page.on_open, page.on_close):
+                users.append(f"pagina {page.title}")
+        users += [f"macro {m.name}" for m in self.macros if m.id != macro_id and macro_id in m.called_macros()]
+        return users
+
     def page(self, page_id: str) -> PageSpec | None:
         return next((p for p in self.pages if p.id == page_id), None)
 
@@ -331,7 +366,8 @@ class HmiProject:
             yield from page.widgets
 
     def tag_names(self) -> set[str]:
-        return {name for w in self.all_widgets() for name in w.tag_refs()}
+        names = {name for w in self.all_widgets() for name in w.tag_refs()}
+        return names | {name for m in self.macros for name in m.tag_refs()}
 
     def rename_tags(self, renames: dict[str, str]) -> int:
         """Aggiorna i riferimenti ai tag rinominati (tag del widget, condizioni, serie e indicatori)."""
@@ -343,10 +379,13 @@ class HmiProject:
                     changed += 1
             for key in LIST_TAG_PROPS:
                 changed += _rename_in_list(widget.props.get(key), renames)
+        for macro in self.macros:
+            changed += macro.rename_tags(renames)
         return changed
 
     def widgets_using(self, tag: str) -> list[str]:
-        return [w.id for w in self.all_widgets() if tag in w.tag_refs()]
+        users = [w.id for w in self.all_widgets() if tag in w.tag_refs()]
+        return users + [f"macro {m.name}" for m in self.macros if tag in m.tag_refs()]
 
     def validate(self, registry: TagRegistry, known_types: Iterable[str]) -> list[str]:
         """Problemi non bloccanti (il widget viene comunque mostrato, disabilitato)."""
@@ -364,4 +403,13 @@ class HmiProject:
                     problems.append(f"widget {widget.id}: il tag di visibilità {name!r} deve essere Bool (è {tag.data_type.value})")
             if widget.type == "page_button" and self.page(str(widget.props.get("page") or "")) is None:
                 problems.append(f"widget {widget.id}: pagina di destinazione {widget.props.get('page')!r} inesistente")
+            if widget.type == "macro_button" and self.macro(widget.props.get("macro")) is None:
+                problems.append(f"widget {widget.id}: macro {widget.props.get('macro')!r} inesistente")
+        page_ids, macro_ids = {p.id for p in self.pages}, {m.id for m in self.macros}
+        for page in self.pages:
+            for key, macro_id in (("apertura", page.on_open), ("chiusura", page.on_close)):
+                if macro_id and macro_id not in macro_ids:
+                    problems.append(f"pagina {page.id}: macro di {key} {macro_id!r} inesistente")
+        for macro in self.macros:
+            problems += macro.problems(registry, page_ids, macro_ids)
         return problems

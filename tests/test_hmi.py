@@ -1011,3 +1011,232 @@ def test_gauge_pointers_editor(bus, registry, tmp_path):
     assert pointers[1] == {"value": 2500, "label": "Limite", "color": "#e74c3c", "shape": "line"}
     assert pointers[2] == {"value": 2800.5, "label": "Massimo", "color": "#e74c3c", "shape": "dot"}
 
+
+# ---- macro -------------------------------------------------------------------------
+def _macro_engine(bus, registry, macros, pages=None):
+    from hmi.macro_engine import MacroEngine
+    from hmi.macros import MacroSpec
+
+    project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
+    project.macros = [MacroSpec.from_dict(m, "test") for m in macros]
+    shown = []
+    engine = MacroEngine(bus, registry, project, lambda page: shown.append(page) or project.page(page) is not None)
+    messages = []
+    engine.message.connect(lambda text, error: messages.append((text, error)))
+    return engine, shown, messages
+
+
+def test_macro_model_roundtrip_rename_and_problems(registry, tmp_path):
+    from hmi.macros import compare, describe_condition, describe_step
+
+    project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
+    assert [m.id for m in project.macros] == ["avvio_motore", "livello_alto"]
+    assert {"Alarm_Active", "Speed_Setpoint", "Motor_Start", "Tank_Level"} <= project.tag_names()
+    assert project.macro_users("avvio_motore") == ["pulsante macro_avvio"]
+    target = project.save(tmp_path / "m.json")
+    assert HmiProject.load(target).to_dict() == project.to_dict()
+
+    project.rename_tags({"Motor_Running": "Motore_In_Marcia", "Tank_Level": "Livello"})
+    macro = project.macro("avvio_motore")
+    assert "Motore_In_Marcia" in macro.tag_refs() and "Motor_Running" not in macro.tag_refs()
+    assert project.macro("livello_alto").trigger["items"][0]["tag"] == "Livello"
+    assert any("macro avvio_motore" in p and "Motore_In_Marcia" for p in project.validate(registry, WIDGET_TYPES))
+
+    assert describe_condition({"match": "any", "items": [{"tag": "A", "op": ">=", "value": 5}, {"tag": "B", "op": "!=", "ref": "C"}]}) == "A ≥ 5 O B ≠ C"
+    assert describe_step({"do": "add", "tag": "N", "value": -2}) == "N −= 2"
+    assert compare(True, "=", "true") and compare(3, "<", 3.5) and compare("Auto", "=", "auto")
+    assert not compare("abc", "<", 3) and compare(1.0, "!=", 2)
+
+    bad = HmiProject.from_dict({"pages": [{"id": "p"}], "macros": [{"id": "m", "steps": [
+        {"do": "set", "tag": "Motor_Running", "value": 1},
+        {"do": "set", "tag": "Ghost", "value": 1},
+        {"do": "page", "page": "nowhere"},
+        {"do": "macro", "macro": "nessuna"},
+        {"do": "if", "when": {}, "then": [{"do": "toggle"}]}]}]})
+    problems = " | ".join(bad.validate(registry, WIDGET_TYPES))
+    for text in ("non è scrivibile", "'Ghost'", "'nowhere'", "'nessuna'", "condizione vuota", "manca il tag"):
+        assert text in problems
+    with pytest.raises(ConfigError, match="duplicato"):
+        HmiProject.from_dict({"pages": [{"id": "p"}], "macros": [{"id": "m"}, {"id": "m"}]})
+
+
+def test_macro_runs_steps_in_sequence(bus, registry):
+    engine, shown, messages = _macro_engine(bus, registry, [
+        {"id": "seq", "name": "Sequenza", "steps": [
+            {"do": "set", "tag": "Speed_Setpoint", "value": "1500"},
+            {"do": "set", "tag": "Boiler_Setpoint", "ref": "Speed_Setpoint"},   # usa il valore appena scritto
+            {"do": "toggle", "tag": "Reset_Alarm"},
+            {"do": "toggle", "tag": "Reset_Alarm"},
+            {"do": "add", "tag": "Recipe_Number", "value": 2},
+            {"do": "pulse", "tag": "Motor_Start", "ms": 30},
+            {"do": "wait_until", "when": {"items": [{"tag": "Motor_Running", "op": "=", "value": True}]}, "timeout_ms": 2000},
+            {"do": "if", "when": {"items": [{"tag": "Tank_Level", "op": ">", "value": 50}]},
+             "then": [{"do": "message", "text": "alto"}], "else": [{"do": "message", "text": "basso"}, {"do": "page", "page": "serbatoio"}]},
+            {"do": "stop"},
+            {"do": "message", "text": "mai"},
+        ]},
+    ])
+    writes = bus._writer.writes
+    publish(bus, "Reset_Alarm", False)
+    publish(bus, "Recipe_Number", 3)
+    publish(bus, "Tank_Level", 20.0)
+    assert engine.run("seq", "test")
+    assert engine.is_running("seq") and not engine.run("seq")               # già in corso: ignorata
+    assert writes[:5] == [("Speed_Setpoint", 1500.0), ("Boiler_Setpoint", 1500.0), ("Reset_Alarm", True),
+                          ("Reset_Alarm", False), ("Recipe_Number", 5)]
+    assert writes[5] == ("Motor_Start", True)
+    process_until(lambda: ("Motor_Start", False) in writes)                 # fine impulso
+    assert engine.is_running("seq")                                          # attende Motor_Running
+    publish(bus, "Motor_Running", True)
+    process_until(lambda: not engine.is_running("seq"))
+    assert messages == [("basso", False)] and shown == ["serbatoio"]
+
+
+def test_macro_errors_stop_the_run(bus, registry):
+    engine, _shown, messages = _macro_engine(bus, registry, [
+        {"id": "ro", "name": "Sola lettura", "steps": [{"do": "set", "tag": "Motor_Running", "value": True}, {"do": "message", "text": "no"}]},
+        {"id": "bad", "name": "Valore", "steps": [{"do": "set", "tag": "Recipe_Number", "value": "abc"}]},
+        {"id": "late", "name": "Attesa", "steps": [{"do": "wait_until", "when": {"items": [{"tag": "Alarm_Active", "op": "=", "value": True}]}, "timeout_ms": 50}]},
+        {"id": "loop", "name": "Ricorsiva", "steps": [{"do": "macro", "macro": "loop"}]},
+        {"id": "unknown", "name": "Senza valore", "steps": [{"do": "toggle", "tag": "Motor_Start"}]},
+        {"id": "pulse", "name": "Impulso", "steps": [{"do": "pulse", "tag": "Motor_Start", "ms": 5000}]},
+    ])
+    for macro_id, text in (("ro", "non è scrivibile"), ("bad", "abc"), ("loop", "richiama se stessa"), ("unknown", "valore valido")):
+        engine.run(macro_id)
+        process_until(lambda: not engine.is_running(macro_id))
+        assert messages[-1][1] and text in messages[-1][0], messages[-1]
+    assert ("no", False) not in messages
+    engine.run("late")
+    process_until(lambda: not engine.is_running("late"))
+    assert "entro 50 ms" in messages[-1][0]
+
+    writes = bus._writer.writes
+    engine.run("pulse")
+    assert writes[-1] == ("Motor_Start", True)
+    engine.stop_all()                                                        # interrotta: il tag torna FALSE
+    assert writes[-1] == ("Motor_Start", False) and not engine.runs
+
+
+def test_macro_event_trigger_on_rising_edge(bus, registry):
+    engine, shown, _messages = _macro_engine(bus, registry, [
+        {"id": "alto", "name": "Alto", "trigger": {"items": [{"tag": "Tank_Level", "op": ">=", "value": 95}]},
+         "steps": [{"do": "page", "page": "serbatoio"}]},
+    ])
+    engine.set_project(engine.project)
+    publish(bus, "Tank_Level", 97.0)          # primo valore già oltre la soglia: non è un fronte
+    assert shown == []
+    publish(bus, "Tank_Level", 50.0)
+    publish(bus, "Tank_Level", 96.0)          # da falsa a vera: parte
+    process_until(lambda: not engine.runs)
+    assert shown == ["serbatoio"]
+    publish(bus, "Tank_Level", 98.0)          # resta vera: nessun nuovo avvio
+    engine.active = False                     # in modifica gli eventi non partono
+    publish(bus, "Tank_Level", 10.0)
+    publish(bus, "Tank_Level", 99.0)
+    assert shown == ["serbatoio"]
+
+
+def test_page_macros_and_macro_button(bus, registry, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    from hmi.macros import MacroSpec
+
+    window = _window(bus, registry, tmp_path)
+    project = window.project
+    project.macros.append(MacroSpec.from_dict({"id": "apri", "name": "Apri", "steps": [{"do": "set", "tag": "Recipe_Number", "value": 1}]}, "t"))
+    project.macros.append(MacroSpec.from_dict({"id": "chiudi", "name": "Chiudi", "steps": [{"do": "set", "tag": "Recipe_Number", "value": 0}]}, "t"))
+    project.page("serbatoio").on_open, project.page("serbatoio").on_close = "apri", "chiudi"
+    writes = bus._writer.writes
+    window.show_page("serbatoio")                     # in modifica: nessuna macro
+    window.show_page("motore")
+    assert writes == []
+    window.set_edit_mode(False)
+    window.show_page("serbatoio")
+    window.show_page("trend")
+    assert writes == [("Recipe_Number", 1), ("Recipe_Number", 0)]
+
+    window.show_page("motore")
+    button = next(w for w in window.canvases[0].widgets if w.type_name == "macro_button")
+    assert button.button.text() == "Avvio sequenza" and button.button.isEnabled() and not button.config_problem()
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or QMessageBox.StandardButton.No)
+    button.button.click()
+    assert asked == ["Avviare il motore?"] and window.macro_engine.runs == {}
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    publish(bus, "Alarm_Active", False)
+    publish(bus, "Motor_Running", False)
+    button.button.click()
+    assert window.macro_engine.is_running("avvio_motore") and button.running   # attende Motor_Running
+    assert ("Speed_Setpoint", 1500.0) in writes and ("Motor_Start", True) in writes
+    publish(bus, "Motor_Running", True)
+    process_until(lambda: not window.macro_engine.runs)
+    assert not button.running
+
+
+def test_macro_editor_dialog(bus, registry, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QComboBox, QLineEdit, QMessageBox
+
+    from hmi.macro_editor import MacroEditorDialog, parse_literal
+
+    assert [parse_literal(t) for t in ("true", "12", "12,5", "-3", "testo", "")] == [True, 12, 12.5, -3, "testo", ""]
+    project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
+    ran = []
+    dialog = MacroEditorDialog(project, registry, run_macro=ran.append)
+    assert dialog.macro_list.count() == 2 and dialog.tree.topLevelItemCount() == 5
+    if_item = dialog.tree.topLevelItem(0)
+    assert if_item.text(0).startswith("se Alarm_Active = TRUE O Motor_Running")
+    assert [if_item.child(i).text(0) for i in range(2)] == ["allora", "altrimenti"] and if_item.child(0).childCount() == 2
+
+    macro = dialog.new_macro()
+    dialog.name_edit.setText("Lavaggio filtro")
+    assert macro.name == "Lavaggio filtro" and macro.id == "macro_3"
+    dialog.trigger_check.setChecked(True)                        # evento: una riga pronta da compilare
+    dialog.trigger_edit.table.cellWidget(0, 0).setCurrentText("Tank_Level")
+    dialog.trigger_edit.table.cellWidget(0, 1).setCurrentIndex(4)          # >
+    dialog.trigger_edit.table.cellWidget(0, 3).setCurrentText("80")
+    assert macro.trigger == {"match": "all", "items": [{"tag": "Tank_Level", "op": ">", "value": 80}]}
+
+    dialog.add_step("set")
+    editor = dialog.step_editor
+    editor.findChildren(QComboBox)[0].setCurrentText("Speed_Setpoint")
+    value_edit = next(w for w in editor.findChildren(QLineEdit) if w.placeholderText().startswith("es. true"))
+    value_edit.setText("12,5")
+    assert macro.steps == [{"do": "set", "tag": "Speed_Setpoint", "value": 12.5}]
+    if_item = dialog.add_step("if")
+    dialog.tree.setCurrentItem(if_item.child(1))                 # ramo "altrimenti": il passo va dentro
+    dialog.add_step("wait")
+    assert macro.steps[1]["else"] == [{"do": "wait", "ms": 1000}] and macro.steps[1]["then"] == []
+    dialog.tree.setCurrentItem(if_item)
+    dialog.duplicate_step()
+    assert len(macro.steps) == 3 and macro.steps[2]["else"] == [{"do": "wait", "ms": 1000}]
+    dialog.move_step(-1)
+    dialog.delete_step()
+    assert len(macro.steps) == 2
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    dialog.run_current()                                         # dopo la conferma esegue una copia
+    assert ran[-1].id == "macro_3" and ran[-1] is not macro
+
+    dialog.accept()                                              # "se" senza condizione: si chiede, Sì salva
+    assert dialog.result_macros is not None and dialog.result_macros[-1].trigger["items"][0]["tag"] == "Tank_Level"
+    assert len(project.macros) == 2                              # il progetto cambia solo dopo l'OK, nella finestra
+
+
+def test_macro_editor_from_window_updates_project(bus, registry, tmp_path, monkeypatch):
+    from hmi import macro_editor
+
+    window = _window(bus, registry, tmp_path)
+
+    class FakeDialog:
+        def __init__(self, project, registry, parent, run_macro):
+            from hmi.macros import MacroSpec
+            self.result_macros = project.macros + [MacroSpec.from_dict(
+                {"id": "nuova", "name": "Nuova", "steps": [{"do": "set", "tag": "Boiler_Setpoint", "value": 60}]}, "t")]
+
+        def exec(self):
+            from PySide6.QtWidgets import QDialog
+            return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(macro_editor, "MacroEditorDialog", FakeDialog)
+    assert window.open_macro_editor()
+    assert window.dirty and window.project.macro("nuova") and "Boiler_Setpoint" in window.project.tag_names()

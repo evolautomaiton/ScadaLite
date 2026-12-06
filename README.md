@@ -45,8 +45,8 @@ src/
     logging_setup.py   loguru (+ intercettazione del logging di asyncua/aiomysql)
   plc_daemon/          OpcUaTagSource, backoff, PLC simulato, CLI
   tag_logger/          politiche periodic/on_change, coda a lotti, MariaDBStore, migrazioni
-  hmi/                 TagBus, SourceBridge, finestra, editor, editor dei tag, allarmi, trend, immagini
-    widgets/           button, led, numeric_display, numeric_input, bar_gauge, gauge, text, image, multistate, trend, page_button
+  hmi/                 TagBus, SourceBridge, finestra, editor, editor dei tag, allarmi, trend, immagini, macro (modello, motore, editor)
+    widgets/           button, led, numeric_display, numeric_input, bar_gauge, gauge, text, image, multistate, trend, page_button, macro_button
 tests/                 pytest (core, OPC UA end-to-end, logger, HMI offscreen)
   fixtures/            copia fissa della configurazione d'esempio usata dai test
 ```
@@ -247,12 +247,32 @@ Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico 
 | **Immagine** | SVG, PNG, JPG… con adattamento e opacità. Portata sullo sfondo fa da sinottico; sopra un'immagine si possono mettere testi e comandi. |
 | **Pulsante pagina** | apre la pagina scelta (elenco delle pagine del progetto). Testo vuoto = titolo della pagina; sulla sua stessa pagina di destinazione prende il "colore pagina attiva", così una barra di navigazione copiata su ogni pagina indica dove ci si trova. |
 | **Gauge** | strumento analogico a lancetta, ad arco di riempimento o entrambi. Si impostano minimo e massimo, intervallo delle tacche di misura (numerate) e di divisione, decimali della scala, ampiezza dell'arco (270° classico, 240° tachimetro, 180° semicerchio, 90° quadrante) e rotazione, fasce colorate (`2400-2700 #f1c40f; 2700-3000 #e74c3c`), colori. *Indicatori aggiuntivi*: setpoint, limiti consigliati… da un tag o con valore fisso, ognuno con etichetta (in legenda col suo valore), colore e forma (triangolo sulla scala, lancetta sottile, tacca lunga, pallino). Fuori scala la lancetta si ferma all'estremo. |
+| **Pulsante macro** | esegue una macro del progetto (vedi sotto), chiedendo la conferma impostata nella macro; mentre la macro è in corso prende il "colore in esecuzione" e ignora altri click. Un tag Bool facoltativo lo colora quando vale TRUE (es. lo stato che la macro comanda). |
 | **Multistato** | un tag numerico (Int, Word, DInt, Bool…) mostrato come uno degli stati programmati: per ogni stato valore, testo, colore di fondo, colore testo, colore bordo, immagine di fondo e lampeggio. Uno stato può valere per *tutti gli altri valori* (es. `Stato {value}?`). Nell'editor: *Aggiungi*, *Duplica* (copia lo stato selezionato con il valore successivo), *Copia su tutti* (porta aspetto, o aspetto e testo, dello stato selezionato su tutti gli altri, da ritoccare poi uno per uno). |
 | **Trend** | una o più serie (tag e colore), intervallo scelto dall'operatore (1 min … 24 h), cursore con ora e valori sotto il mouse, linee interrotte quando la qualità non è GOOD, tag booleani a gradino. |
 
 Testo, immagini e multistato in esercizio non intercettano i click: i comandi sottostanti restano utilizzabili.
 I file scelti fuori dalla cartella del progetto possono essere copiati in `config/images/`, così
 il progetto resta trasferibile; nel JSON i percorsi sono relativi alla cartella del progetto.
+
+**Macro.** *Modifica → Macro…* (Ctrl+M) apre l'editor: a sinistra le macro, a destra nome,
+conferma, evento e passi, con i tag scelti dall'elenco del progetto. Passi disponibili: *Scrivi
+valore* (un valore o il valore di un altro tag), *Inverti* (Bool), *Somma al valore*, *Impulso*
+(TRUE, attesa, FALSE), *Attendi* (ms), *Attendi condizione* (con tempo massimo), *Se… allora…
+altrimenti*, *Apri pagina*, *Messaggio* (barra di stato), *Esegui macro*, *Termina macro*. Le
+condizioni confrontano un tag con un valore o con un altro tag (= ≠ < ≤ > ≥) e uniscono più
+confronti con E (tutte vere) oppure O (almeno una). Una macro si avvia:
+- da un **Pulsante macro**;
+- da un **evento**: la condizione dell'evento passa da falsa a vera (all'avvio dell'HMI una
+  condizione già vera non la fa partire);
+- dall'**apertura o chiusura di una pagina** (*Proprietà pagina*: macro all'apertura / alla chiusura);
+- da un'altra macro, o con *▶ Esegui ora* nell'editor per provarla.
+
+Eventi e macro di pagina valgono solo in esercizio. Le macro girano senza bloccare l'HMI; una
+macro già in corso non riparte. Un errore (tag non scrivibile, valore non valido, attesa scaduta)
+la ferma e compare nella barra di stato; i passi già eseguiti restano eseguiti. Interrotta durante
+un impulso (chiusura dell'HMI), il tag viene comunque riportato a FALSE. Nel JSON le macro stanno
+in `macros` (formato descritto in `src/hmi/macros.py`), le macro di pagina in `on_open`/`on_close`.
 
 **Storico dei trend.** All'apertura un trend mostra i valori ricevuti dall'avvio dell'HMI
 (fino a 20 000 campioni per tag) e chiede a MariaDB i dati più vecchi della tabella `tag_log`,
@@ -301,7 +321,7 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 177 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 184 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 

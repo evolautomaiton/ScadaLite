@@ -49,9 +49,10 @@ from .alarms import AlarmManager, AlarmPanel
 
 from .editor import WIDGET_MIME, PageDialog, PropertiesDialog, WidgetPalette, new_widget_spec
 from .graphics import load_image, resolve_path
+from .macro_engine import MacroEngine
 from .project import HmiProject, PageSpec, WidgetSpec
 from .tag_bus import TagBus
-from .widgets import WIDGET_TYPES, HmiWidget, PageButtonWidget, create_widget
+from .widgets import WIDGET_TYPES, HmiWidget, MacroButtonWidget, PageButtonWidget, create_widget
 
 
 class PageCanvas(QWidget):
@@ -66,6 +67,7 @@ class PageCanvas(QWidget):
     tags_changed = Signal()
     selection_changed = Signal(object)
     navigate = Signal(str)                              # pulsante pagina premuto: id della pagina
+    macro_requested = Signal(str, str)                  # pulsante macro premuto: id macro, origine
     new_page_requested = Signal()
 
     def __init__(self, page: PageSpec, project: HmiProject, bus: TagBus, registry: TagRegistry) -> None:
@@ -101,6 +103,9 @@ class PageCanvas(QWidget):
         if isinstance(widget, PageButtonWidget):
             widget.navigate_requested.connect(self.navigate)
             widget.set_pages(self.page_titles(), self.page.id)
+        if isinstance(widget, MacroButtonWidget):
+            widget.run_requested.connect(self.macro_requested)
+            widget.set_macros({m.id: m for m in self.project.macros})
         self.widgets.append(widget)
         return widget
 
@@ -113,6 +118,14 @@ class PageCanvas(QWidget):
         for widget in self.widgets:
             if isinstance(widget, PageButtonWidget):
                 widget.set_pages(titles, self.page.id)
+
+    def refresh_macros(self, running: set[str] | frozenset[str] = frozenset()) -> None:
+        """Aggiorna i pulsanti macro (macro modificate, avviate o terminate)."""
+        macros = {m.id: m for m in self.project.macros}
+        for widget in self.widgets:
+            if isinstance(widget, MacroButtonWidget):
+                widget.set_macros(macros)
+                widget.set_running(widget.target in running)
 
     def _snap(self, value: int) -> int:
         grid = max(1, self.project.canvas.grid)
@@ -232,6 +245,7 @@ class PageCanvas(QWidget):
             self.window(),
             base_dir=self.base_dir,
             pages=self.page_titles(),
+            macros={m.id: m.name for m in self.project.macros},
         )
         if dialog.exec() != PropertiesDialog.DialogCode.Accepted or dialog.result_spec is None:
             return False
@@ -241,7 +255,8 @@ class PageCanvas(QWidget):
         return True
 
     def edit_page(self) -> bool:
-        dialog = PageDialog(self.page, self.project.canvas, self.base_dir, self.window())
+        dialog = PageDialog(self.page, self.project.canvas, self.base_dir, self.window(),
+                            macros={m.id: m.name for m in self.project.macros})
         if dialog.exec() != PageDialog.DialogCode.Accepted:
             return False
         if dialog.apply():
@@ -472,10 +487,16 @@ class MainWindow(QMainWindow):
         self._on_tags_saved = on_tags_saved
         self.alarms = AlarmManager(bus, registry, self)
         self._dirty = False
+        self._rebuilding = False
         self.canvases: list[PageCanvas] = []
+        self.macro_engine = MacroEngine(bus, registry, project, self.show_page, self)
+        self.macro_engine.started.connect(lambda _id, _src: self._refresh_macro_buttons())
+        self.macro_engine.finished.connect(lambda _id, _ok, _err: self._refresh_macro_buttons())
+        self.macro_engine.message.connect(self._show_macro_message)
 
         self.tabs = QTabWidget()
         self.tabs.currentChanged.connect(lambda _i: self._update_edit_actions())
+        self.tabs.currentChanged.connect(lambda _i: self._on_tab_changed())
         self.tabs.tabBar().tabMoved.connect(self._on_tab_moved)
         self.setCentralWidget(self.tabs)
         self.palette_dock = QDockWidget("Oggetti", self)
@@ -551,6 +572,7 @@ class MainWindow(QMainWindow):
         self.selection_actions = (self.properties_action, self.duplicate_action, self.delete_action)
         edit_menu.addSeparator()
         self.tags_action = self._add_action(edit_menu, "&Tag e connessioni…", QKeySequence("Ctrl+Shift+T"), self.open_tag_manager)
+        self.macros_action = self._add_action(edit_menu, "&Macro…", QKeySequence("Ctrl+M"), self.open_macro_editor)
 
         page_menu = self.menuBar().addMenu("&Pagina")
         self.new_page_action = self._add_action(page_menu, "&Nuova pagina…", QKeySequence("Ctrl+T"), self.new_page)
@@ -592,6 +614,7 @@ class MainWindow(QMainWindow):
             (self.delete_action, "Elimina oggetto"),
             (None, ""),
             (self.tags_action, "Tag e connessioni"),
+            (self.macros_action, "Macro"),
             (None, ""),
             (self.save_action, "Salva"),
         ):
@@ -616,6 +639,7 @@ class MainWindow(QMainWindow):
         return action
 
     def _build_pages(self) -> None:
+        self._rebuilding = True   # svuotare e riempire le schede non conta come cambio di pagina
         for canvas in self.canvases:
             canvas.detach()
         hosts = [self.tabs.widget(i) for i in range(self.tabs.count())]
@@ -630,9 +654,13 @@ class MainWindow(QMainWindow):
         self.edit_action.setChecked(False)
         self.palette_dock.hide()
         self.edit_toolbar.hide()
+        self.macro_engine.active = True
+        self._rebuilding = False
         self._update_edit_actions()
         self._dirty = False
         self._update_title()
+        self._refresh_macro_buttons()
+        self._on_tab_changed()
 
     def _add_page_tab(self, page: PageSpec, index: int | None = None) -> PageCanvas:
         canvas = PageCanvas(page, self.project, self.bus, self.registry)
@@ -641,6 +669,7 @@ class MainWindow(QMainWindow):
         canvas.selection_changed.connect(lambda _w: self._update_edit_actions())
         canvas.page_changed.connect(lambda c=canvas: self._on_page_changed(c))
         canvas.navigate.connect(self.show_page)
+        canvas.macro_requested.connect(self.macro_engine.run)
         canvas.new_page_requested.connect(self.new_page)
         host = PageHost(canvas)
         index = len(self.canvases) if index is None else index
@@ -759,6 +788,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Progetto non valido", str(exc))
             return False
         self.project = project
+        self.macro_engine.set_project(project)
         if self._on_project_loaded is not None:
             self._on_project_loaded(project)
         self._build_pages()
@@ -800,6 +830,7 @@ class MainWindow(QMainWindow):
 
     # ---- modalità modifica ---------------------------------------------
     def set_edit_mode(self, enabled: bool) -> None:
+        self.macro_engine.active = not enabled   # in modifica eventi e macro di pagina non partono
         for canvas in self.canvases:
             canvas.set_edit_mode(enabled)
         self._update_hosts()
@@ -848,6 +879,8 @@ class MainWindow(QMainWindow):
             action.setEnabled(has_selection)
         if hasattr(self, "tags_action"):
             self.tags_action.setEnabled(self.edit_mode and self.tag_config is not None)
+        if hasattr(self, "macros_action"):
+            self.macros_action.setEnabled(self.edit_mode)
         if hasattr(self, "page_actions"):
             index = self.tabs.currentIndex()
             for action in self.page_actions:
@@ -887,9 +920,42 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # type: ignore[no-untyped-def]
         if self._confirm_discard():
+            self.macro_engine.stop_all()   # un impulso in corso viene chiuso (FALSE)
             event.accept()
         else:
             event.ignore()
+
+    # ---- macro ----------------------------------------------------------------
+    def _on_tab_changed(self) -> None:
+        if not self._rebuilding:
+            canvas = self.current_canvas
+            self.macro_engine.page_shown(canvas.page.id if canvas else None)
+
+    def _refresh_macro_buttons(self) -> None:
+        running = set(self.macro_engine.runs)
+        for canvas in self.canvases:
+            canvas.refresh_macros(running)
+
+    def _show_macro_message(self, text: str, error: bool) -> None:
+        self.statusBar().showMessage(text, 10000 if error else 5000)
+
+    def open_macro_editor(self) -> bool:
+        """Editor delle macro; le modifiche valgono subito e si salvano con il progetto."""
+        if not self.edit_mode:
+            return False
+        from .macro_editor import MacroEditorDialog
+
+        dialog = MacroEditorDialog(self.project, self.registry, self, run_macro=lambda m: self.macro_engine.run_spec(m, "editor"))
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.result_macros is None:
+            return False
+        before = [m.to_dict() for m in self.project.macros]
+        self.project.macros = dialog.result_macros
+        if [m.to_dict() for m in self.project.macros] != before:
+            self.macro_engine.refresh_triggers()
+            self._refresh_macro_buttons()
+            self._mark_dirty()
+            self._ensure_subscribed()   # tag nuovi usati dalle macro
+        return True
 
     # ---- tag e connessioni --------------------------------------------------
     def open_tag_manager(self) -> bool:
@@ -923,6 +989,7 @@ class MainWindow(QMainWindow):
         """Nuova tabella tag: si ricreano le pagine mantenendo pagina corrente, modalità e modifiche."""
         self.registry = registry
         self.alarms.set_registry(registry)
+        self.macro_engine.set_registry(registry)
         index, edit, dirty = self.tabs.currentIndex(), self.edit_mode, self._dirty
         self._build_pages()
         self.tabs.setCurrentIndex(index)

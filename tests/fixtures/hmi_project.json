@@ -147,6 +147,19 @@
           }
         },
         {
+          "id": "macro_avvio",
+          "type": "macro_button",
+          "tag": "Motor_Running",
+          "x": 40,
+          "y": 300,
+          "width": 200,
+          "height": 50,
+          "label": "Avvio sequenza",
+          "props": {
+            "macro": "avvio_motore"
+          }
+        },
+        {
           "id": "nav_motore_motore",
           "type": "page_button",
           "x": 40,
@@ -464,6 +477,95 @@
           "props": {
             "page": "trend"
           }
+        }
+      ]
+    }
+  ],
+  "macros": [
+    {
+      "id": "avvio_motore",
+      "name": "Avvio motore",
+      "confirm": "Avviare il motore?",
+      "steps": [
+        {
+          "do": "if",
+          "when": {
+            "match": "any",
+            "items": [
+              {
+                "tag": "Alarm_Active",
+                "op": "=",
+                "value": true
+              },
+              {
+                "tag": "Motor_Running",
+                "op": "=",
+                "value": true
+              }
+            ]
+          },
+          "then": [
+            {
+              "do": "message",
+              "text": "Allarme attivo o motore già in marcia: avvio annullato"
+            },
+            {
+              "do": "stop"
+            }
+          ],
+          "else": []
+        },
+        {
+          "do": "set",
+          "tag": "Speed_Setpoint",
+          "value": 1500
+        },
+        {
+          "do": "pulse",
+          "tag": "Motor_Start",
+          "ms": 500
+        },
+        {
+          "do": "wait_until",
+          "when": {
+            "match": "all",
+            "items": [
+              {
+                "tag": "Motor_Running",
+                "op": "=",
+                "value": true
+              }
+            ]
+          },
+          "timeout_ms": 5000
+        },
+        {
+          "do": "message",
+          "text": "Motore avviato"
+        }
+      ]
+    },
+    {
+      "id": "livello_alto",
+      "name": "Livello alto",
+      "trigger": {
+        "match": "all",
+        "items": [
+          {
+            "tag": "Tank_Level",
+            "op": ">=",
+            "value": 95
+          }
+        ]
+      },
+      "steps": [
+        {
+          "do": "page",
+          "page": "serbatoio"
+        },
+        {
+          "do": "message",
+          "text": "Livello serbatoio alto"
         }
       ]
     }

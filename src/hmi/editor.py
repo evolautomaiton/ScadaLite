@@ -827,6 +827,7 @@ class _PropField:
         registry: TagRegistry,
         base_dir: Path,
         pages: dict[str, str] | None = None,
+        macros: dict[str, str] | None = None,
     ) -> None:
         self.definition = definition
         kind = definition.kind
@@ -855,6 +856,17 @@ class _PropField:
             if target and self.editor.findData(target) < 0:
                 self.editor.addItem(f"{target}  (inesistente)", target)
             self.editor.setCurrentIndex(max(0, self.editor.findData(target)))
+        elif kind == "macro":
+            self.editor = QComboBox()
+            self.editor.addItem("(nessuna)", "")
+            for macro_id, name in (macros or {}).items():
+                self.editor.addItem(f"{name}  ({macro_id})", macro_id)
+            target = str(shown or "")
+            if target and self.editor.findData(target) < 0:
+                self.editor.addItem(f"{target}  (inesistente)", target)
+            self.editor.setCurrentIndex(max(0, self.editor.findData(target)))
+            if not macros:
+                self.editor.setToolTip("Nessuna macro nel progetto: creale da Modifica > Macro…")
         elif kind == "color":
             self.editor = _ColorEdit(str(current) if present and current else "", default)
         elif kind == "text":
@@ -892,7 +904,7 @@ class _PropField:
             value: Any = self.editor.isChecked()  # type: ignore[attr-defined]
         elif d.kind == "choice":
             value = self.editor.currentText()  # type: ignore[attr-defined]
-        elif d.kind == "page":
+        elif d.kind in ("page", "macro"):
             value = self.editor.currentData() or None  # type: ignore[attr-defined]
             if value is None:
                 return False, None
@@ -954,8 +966,10 @@ class PropertiesDialog(QDialog):
         *,
         base_dir: Path | None = None,
         pages: dict[str, str] | None = None,
+        macros: dict[str, str] | None = None,
     ) -> None:
-        """`pages`: pagine del progetto (id -> titolo), per i pulsanti di navigazione."""
+        """`pages`: pagine del progetto (id -> titolo), per i pulsanti di navigazione;
+        `macros`: macro del progetto (id -> nome), per i pulsanti macro."""
         super().__init__(parent)
         self.base_dir = base_dir or Path.cwd()
         self.spec = spec
@@ -1039,7 +1053,7 @@ class PropertiesDialog(QDialog):
             props_form = QFormLayout(props_box)
             for definition in schema:
                 present = definition.key in spec.props
-                prop_field = _PropField(definition, spec.props.get(definition.key), present, registry, self.base_dir, pages)
+                prop_field = _PropField(definition, spec.props.get(definition.key), present, registry, self.base_dir, pages, macros)
                 self.fields.append(prop_field)
                 props_form.addRow(definition.label, prop_field.editor)
             scroll = QScrollArea()
@@ -1234,7 +1248,9 @@ class PageDialog(QDialog):
         parent: QWidget | None = None,
         *,
         new: bool = False,
+        macros: dict[str, str] | None = None,
     ) -> None:
+        """`macros`: macro del progetto (id -> nome) avviabili all'apertura/chiusura della pagina."""
         super().__init__(parent)
         self.page = page
         self.canvas = canvas
@@ -1296,6 +1312,10 @@ class PageDialog(QDialog):
         self.fit_combo.addItems(PAGE_FITS)
         self.fit_combo.setCurrentText(page.background_fit)
         form.addRow("Adattamento", self.fit_combo)
+        self.open_combo = self._macro_combo(macros or {}, page.on_open)
+        self.close_combo = self._macro_combo(macros or {}, page.on_close)
+        form.addRow("Macro all'apertura", self.open_combo)
+        form.addRow("Macro alla chiusura", self.close_combo)
         self.error_label = QLabel()
         self.error_label.setStyleSheet("color:#e74c3c;")
         self.error_label.hide()
@@ -1334,6 +1354,18 @@ class PageDialog(QDialog):
         w, h = self.width_spin.value(), self.height_spin.value()
         return (None if w == self.canvas.width else w), (None if h == self.canvas.height else h)
 
+    @staticmethod
+    def _macro_combo(macros: dict[str, str], current: str | None) -> QComboBox:
+        combo = QComboBox()
+        combo.addItem("(nessuna)", "")
+        for macro_id, name in macros.items():
+            combo.addItem(f"{name}  ({macro_id})", macro_id)
+        if current and combo.findData(current) < 0:
+            combo.addItem(f"{current}  (inesistente)", current)
+        combo.setCurrentIndex(max(0, combo.findData(current or "")))
+        combo.setToolTip("Solo in esercizio. Chiusura = si passa a un'altra pagina." if macros else "Nessuna macro nel progetto: creale da Modifica > Macro…")
+        return combo
+
     def apply(self) -> bool:
         """Scrive i valori nella pagina; restituisce True se qualcosa è cambiato."""
         title = self.title_edit.text().strip()
@@ -1350,11 +1382,14 @@ class PageDialog(QDialog):
             changed = True
         if self.scale_default.isChecked() or scale == self.canvas.scale:
             scale = None  # segue il predefinito del progetto
-        values = (title, color or None, self.image_edit.text() or None, self.fit_combo.currentText(), width, height, scale)
+        values = (title, color or None, self.image_edit.text() or None, self.fit_combo.currentText(), width, height, scale,
+                  self.open_combo.currentData() or None, self.close_combo.currentData() or None)
         page = self.page
-        current = (page.title, page.background, page.background_image, page.background_fit, page.width, page.height, page.scale)
+        current = (page.title, page.background, page.background_image, page.background_fit, page.width, page.height, page.scale,
+                   page.on_open, page.on_close)
         changed = changed or values != current
-        page.title, page.background, page.background_image, page.background_fit, page.width, page.height, page.scale = values
+        (page.title, page.background, page.background_image, page.background_fit, page.width, page.height, page.scale,
+         page.on_open, page.on_close) = values
         return changed
 
     def accept(self) -> None:
