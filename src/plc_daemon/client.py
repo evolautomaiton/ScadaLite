@@ -40,6 +40,29 @@ _MODES = {
 }
 
 
+async def create_client(cfg: OpcUaConfig) -> Client:
+    """Client asyncua configurato (utente, sicurezza, timeout) ma non ancora connesso."""
+    client = Client(cfg.endpoint, timeout=cfg.timeout_s, watchdog_intervall=cfg.watchdog_interval_s)
+    client.application_uri = cfg.application_uri
+    client.session_timeout = int(cfg.session_timeout_s * 1000)
+    client.name = client.description = "scada-lite"
+    if cfg.username:
+        client.set_user(cfg.username)
+    if cfg.password:
+        client.set_password(cfg.password)
+    if cfg.security.enabled:
+        sec = cfg.security
+        await client.set_security(
+            _POLICIES[sec.policy],
+            str(sec.certificate),
+            str(sec.private_key),
+            private_key_password=sec.private_key_password,
+            server_certificate=str(sec.server_certificate) if sec.server_certificate else None,
+            mode=_MODES.get(sec.mode, ua.MessageSecurityMode.SignAndEncrypt),
+        )
+    return client
+
+
 def validate_node_id(address: str) -> str:
     """Messaggio d'errore se `address` non è un NodeId OPC UA valido ("" se va bene)."""
     try:
@@ -176,26 +199,8 @@ class OpcUaTagSource(BaseTagSource):
                 pass
 
     async def _connect(self) -> None:
-        cfg = self.config
-        client = Client(cfg.endpoint, timeout=cfg.timeout_s, watchdog_intervall=cfg.watchdog_interval_s)
+        client = await create_client(self.config)
         self._client = client
-        client.application_uri = cfg.application_uri
-        client.session_timeout = int(cfg.session_timeout_s * 1000)
-        client.name = client.description = "scada-lite"
-        if cfg.username:
-            client.set_user(cfg.username)
-        if cfg.password:
-            client.set_password(cfg.password)
-        if cfg.security.enabled:
-            sec = cfg.security
-            await client.set_security(
-                _POLICIES[sec.policy],
-                str(sec.certificate),
-                str(sec.private_key),
-                private_key_password=sec.private_key_password,
-                server_certificate=str(sec.server_certificate) if sec.server_certificate else None,
-                mode=_MODES.get(sec.mode, ua.MessageSecurityMode.SignAndEncrypt),
-            )
         assert self._lost_event is not None
         self._lost_event.clear()
         self._lost_reason = ""

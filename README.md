@@ -361,6 +361,21 @@ modifica le scritture sono bloccate.
   guidata `S7…` da DB e variabile), tipo, scrivibilità, polling, registrazione e allarme. Nuovo,
   duplica, elimina (con avviso se il tag è usato nelle pagine), **importa** da CSV/Excel (unisci o
   sostituisci) ed **esporta**. Nella scheda Connessioni si aggiungono PLC e si prova la connessione.
+- **Navigazione OPC UA** (nell'editor dei tag): `Sfoglia…` accanto all'indirizzo, oppure
+  *Sfoglia OPC UA…* nella barra dei tag. Mostra lo spazio degli indirizzi del server come un
+  albero che si carica a mano a mano che si aprono le cartelle; su un S7-1500 il percorso è PLC ›
+  DataBlocksGlobal › blocco dati. Per ogni variabile si vedono tipo, accesso (R o R/W), valore
+  attuale e l'eventuale tag che la usa già, ed è possibile filtrare l'albero.
+  - Con `Sfoglia…` la variabile scelta diventa l'indirizzo del tag selezionato, insieme a tipo e
+    scrivibilità.
+  - Con *Sfoglia OPC UA…* le variabili selezionate (Ctrl o Maiusc) diventano nuovi tag. Il nome
+    del tag è quello della variabile; se esiste già, gli si antepone quello del blocco. Le
+    variabili già presenti fra i tag vengono saltate.
+  - Strutture e array non sono utilizzabili direttamente: si aprono e si scelgono i singoli
+    elementi.
+  - La navigazione usa una propria connessione, con le impostazioni della connessione scelta
+    (anche se non ancora salvate).
+  - Il PLC simulato (`python -m plc_daemon.simulator`) espone la stessa struttura a cartelle.
   "Salva e applica" valida tutto (nomi, indirizzi secondo il driver, soglie), salva, ricarica
   l'HMI senza riavvio e aggiorna nelle pagine i tag rinominati.
 - **Proprietà pagina** (Ctrl+P, menu Pagina o tasto destro su un punto vuoto): titolo,
@@ -492,7 +507,7 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 237 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 244 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
@@ -514,9 +529,9 @@ heartbeat, NMT, SYNC). Nessuno è ancora stato provato su hardware reale.
 - Driver disponibili: OPC UA, Rockwell EtherNet/IP, Omron FINS, Modbus TCP/RTU, CAN, CANopen e
   simulato. CANopen non legge file EDS né configura la mappatura dei PDO (si fa con il tool del
   costruttore); Modbus ASCII non è supportato. Per Omron NJ/NX l'accesso per nome di variabile
-  (CIP) non c'è ancora: si usano le variabili mappate in memoria. Nell'editor dei tag non c'è
-  ancora la navigazione dello spazio dei nomi OPC UA del PLC (gli indirizzi si scrivono, si compongono con `S7…` o si
-  importano da Excel); le modifiche multiple si fanno con esporta → Excel → importa.
+  (CIP) non c'è ancora: si usano le variabili mappate in memoria. La navigazione degli indirizzi
+  c'è solo per OPC UA (per gli altri driver gli indirizzi si scrivono o si importano da Excel); le
+  modifiche multiple si fanno con esporta → Excel → importa.
 - Il trend non ha zoom né scorrimento nel passato oltre l'intervallo scelto, né esportazione dei dati.
 - La scrittura da HMI non ha autenticazione operatore né audit su DB (le scritture vanno nel log applicativo).
 

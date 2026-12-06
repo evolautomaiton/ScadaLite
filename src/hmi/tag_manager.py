@@ -1,9 +1,10 @@
 """Editor di tag e connessioni (modalità modifica dell'HMI).
 
 - Scheda **Tag**: elenco filtrabile e, per il tag selezionato, nome, connessione, indirizzo nel
-  PLC (con composizione guidata per S7-1500), tipo, scrivibilità, polling, registrazione
+  PLC (con composizione guidata per S7-1500 e navigazione dello spazio OPC UA), tipo, scrivibilità, polling, registrazione
   storica e allarme (Bool: su TRUE/FALSE; numerici: soglie di minimo e massimo con isteresi).
-  Nuovo, duplica, elimina, importazione ed esportazione CSV/XLSX.
+  Nuovo, duplica, elimina, importazione ed esportazione CSV/XLSX, aggiunta di tag scegliendo le
+  variabili dal server OPC UA.
 - Scheda **Connessioni**: PLC/driver con le loro impostazioni e la prova di connessione.
 
 Le modifiche restano nel dialogo finché non si preme "Salva e applica": allora tabella tag e
@@ -15,7 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QBrush, QColor
@@ -155,6 +156,7 @@ class S7AddressDialog(QDialog):
 # ---- modulo del tag -------------------------------------------------------------------
 class TagForm(QWidget):
     edited = Signal()
+    browse_requested = Signal()   # «Sfoglia…»: scegliere l'indirizzo dal server OPC UA
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -184,8 +186,13 @@ class TagForm(QWidget):
         self.s7_button.setText("S7…")
         self.s7_button.setToolTip("Componi il NodeId da blocco dati e variabile (S7-1500)")
         self.s7_button.clicked.connect(self._compose_s7)
+        self.browse_button = QToolButton()
+        self.browse_button.setText("Sfoglia…")
+        self.browse_button.setToolTip("Scegli la variabile navigando lo spazio OPC UA del server")
+        self.browse_button.clicked.connect(self.browse_requested)
         address_row = QHBoxLayout()
         address_row.addWidget(self.address_edit, 1)
+        address_row.addWidget(self.browse_button)
         address_row.addWidget(self.s7_button)
         self.address_hint = QLabel()
         self.address_hint.setWordWrap(True)
@@ -402,6 +409,7 @@ class TagForm(QWidget):
         info = self.driver()
         self.address_hint.setText(info.address_help if info is not None else "connessione inesistente")
         self.s7_button.setVisible(info is not None and info.name == "opcua")
+        self.browse_button.setVisible(info is not None and info.name == "opcua")
         default_poll = ""
         name = self.conn_combo.currentData()
         spec = next((c for c in self.connections if c.name == name), None)
@@ -414,6 +422,17 @@ class TagForm(QWidget):
         if dialog.exec() == QDialog.DialogCode.Accepted and dialog.address():
             self.address_edit.setText(dialog.address())
             self._changed()
+
+    def apply_browsed(self, node_id: str, data_type: DataType, writable: bool, description: str = "") -> None:
+        """Indirizzo scelto navigando il server: anche tipo, scrivibilità e (se vuota) descrizione."""
+        self._loading = True
+        self.address_edit.setText(node_id)
+        self.type_combo.setCurrentIndex(self.type_combo.findData(data_type.value))
+        self.writable_check.setChecked(writable)
+        if description and not self.desc_edit.text().strip():
+            self.desc_edit.setText(description)
+        self._loading = False
+        self._changed()
 
 
 # ---- modulo della connessione ------------------------------------------------------------
@@ -661,6 +680,7 @@ class TagManagerDialog(QDialog):
             ("Elimina", self.delete_tags, "Elimina i tag selezionati"),
             ("Importa…", self.import_tags, "Importa da CSV o Excel (unisci o sostituisci)"),
             ("Esporta…", self.export_tags, "Esporta tutti i tag in CSV o Excel"),
+            ("Sfoglia OPC UA…", self.browse_opcua, "Aggiungi tag scegliendo le variabili dal server OPC UA"),
         ):
             button = QPushButton(text)
             button.setToolTip(tip)
@@ -681,6 +701,7 @@ class TagManagerDialog(QDialog):
         splitter.addWidget(self.table)
         self.form = TagForm()
         self.form.edited.connect(self._form_edited)
+        self.form.browse_requested.connect(lambda: self.browse_opcua(assign=True))
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.form)
@@ -894,6 +915,62 @@ class TagManagerDialog(QDialog):
         self.table.clearSelection()
         self.table.selectRow(row)
         self.table.scrollToItem(self.table.item(row, 0))
+
+    # ---- navigazione OPC UA ----
+    def _browse_connection(self, assign: bool) -> ConnectionSpec | None:
+        """Connessione da navigare: quella del tag (assegnazione) o del filtro, altrimenti la prima OPC UA."""
+        default = self.connections[0].name if self.connections else ""
+        if assign:
+            rows = self.selected_rows()
+            name = (self.tags[rows[0]].connection or default) if len(rows) == 1 else ""
+        else:
+            name = self.conn_filter.currentData() or ""
+        spec = next((c for c in self.connections if c.name == name), None)
+        if spec is not None and spec.driver == "opcua":
+            return spec
+        if assign or name:
+            return None
+        return next((c for c in self.connections if c.driver == "opcua"), None)
+
+    def browse_opcua(self, *, assign: bool = False, dialog_factory: Callable[..., Any] | None = None) -> int:
+        """Apre la navigazione OPC UA; restituisce i tag aggiunti o modificati."""
+        from hmi.opcua_browser import OpcUaBrowserDialog   # importati qui: asyncua solo se serve
+        from plc_daemon.browse import suggest_tag_name
+
+        spec = self._browse_connection(assign)
+        if spec is None:
+            QMessageBox.information(self, "Sfoglia OPC UA",
+                                    "Serve una connessione OPC UA: selezionala nel filtro «Connessione» o creane una "
+                                    "nella scheda Connessioni.")
+            return 0
+        default = self.connections[0].name if self.connections else ""
+        existing = {t.node_id: t.name for t in self.tags if (t.connection or default) == spec.name}
+        assign_to = None
+        if assign:
+            rows = self.selected_rows()
+            assign_to = self.tags[rows[0]].name
+            existing.pop(self.tags[rows[0]].node_id, None)  # l'indirizzo attuale si può riscegliere
+        dialog = (dialog_factory or OpcUaBrowserDialog)(self.tag_config.config, spec, existing=existing, assign_to=assign_to, parent=self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return 0
+        if dialog.assigned is not None:
+            node = dialog.assigned
+            self.form.apply_browsed(node.node_id, node.data_type, node.writable, node.display_name)
+            return 1
+        rows = []
+        for node, path in dialog.added:
+            name = suggest_tag_name(node.display_name)
+            if name in {t.name for t in self.tags} and len(path) >= 2:  # stesso nome in un altro DB/struttura
+                name = suggest_tag_name(f"{path[-2]}_{node.display_name}")
+            tag = TagDefinition(self._unique_name(name), node.node_id, node.data_type, writable=node.writable,
+                                description=" › ".join(path), connection=spec.name)
+            rows.append(self._append(tag))
+        if rows:
+            self.table.clearSelection()
+            self._select(rows[-1])
+            self._mark_dirty()
+            self.status.setText(f"Aggiunti {len(rows)} tag da {spec.name}: controlla nomi e impostazioni, poi «Salva e applica».")
+        return len(rows)
 
     # ---- importazione / esportazione ----
     def import_tags(self, path: str | None = None, mode: str | None = None) -> tuple[int, int]:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import re
 import sys
 import time
 from typing import Any
@@ -25,6 +26,15 @@ from scada_core.registry import TagRegistry
 from scada_core.runtime import run_service
 from scada_core.simulation import Simulator, default_value
 from scada_core.sources import load_registry
+
+
+S7_PATH = re.compile(r'"([^"]*)"')
+
+
+def _browse_name(tag_name: str, nid: ua.NodeId) -> str:
+    """Nome del nodo come su un S7-1500: l'ultimo elemento del NodeId ("DB"."Temp" → Temp)."""
+    parts = S7_PATH.findall(nid.Identifier) if isinstance(nid.Identifier, str) else []
+    return parts[-1] if len(parts) >= 2 else tag_name
 
 
 class SimulatedPlc:
@@ -61,12 +71,12 @@ class SimulatedPlc:
             namespaces = await server.get_namespace_array()
 
         initial = self._simulator.initial_values()
-        objects = server.nodes.objects
+        parents = await self._build_folders(server, node_ids)
         for tag in self.registry:
             nid = node_ids[tag.name]
-            node = await objects.add_variable(
+            node = await parents[tag.name].add_variable(
                 nid,
-                ua.QualifiedName(tag.name, nid.NamespaceIndex),
+                ua.QualifiedName(_browse_name(tag.name, nid), nid.NamespaceIndex),
                 initial.get(tag.name, default_value(tag.data_type)),
                 varianttype=ua.VariantType[tag.data_type.value],
             )
@@ -79,6 +89,34 @@ class SimulatedPlc:
         if self._animate:
             self._task = asyncio.create_task(self._run(), name="plc-sim")
         logger.info("PLC simulato in ascolto su {} ({} tag)", self.endpoint, len(self._nodes))
+
+    @staticmethod
+    async def _build_folders(server: Server, node_ids: dict[str, ua.NodeId]) -> dict[str, Node]:
+        """Struttura simile a un S7-1500: PLC > DataBlocksGlobal > DB > strutture > variabili.
+
+        Le cartelle si ricavano dai NodeId nel formato S7 (ns=3;s="DB"."struttura"."variabile");
+        gli altri tag stanno direttamente sotto il nodo del PLC.
+        """
+        ns = max((nid.NamespaceIndex for nid in node_ids.values()), default=1)
+        plc = await server.nodes.objects.add_object(ua.NodeId("PLC_Simulato", ns), ua.QualifiedName("PLC_Simulato", ns))
+        blocks = await plc.add_folder(ua.NodeId("DataBlocksGlobal", ns), ua.QualifiedName("DataBlocksGlobal", ns))
+        folders: dict[tuple[int, tuple[str, ...]], Node] = {}
+        parents: dict[str, Node] = {}
+        for name, nid in node_ids.items():
+            parts = S7_PATH.findall(nid.Identifier) if isinstance(nid.Identifier, str) else []
+            if len(parts) < 2 or '"' + '"."'.join(parts) + '"' != nid.Identifier:
+                parents[name] = plc
+                continue
+            parent = blocks
+            for depth in range(1, len(parts)):
+                key = (nid.NamespaceIndex, tuple(parts[:depth]))
+                if key not in folders:
+                    folder_id = ua.NodeId('"' + '"."'.join(parts[:depth]) + '"', nid.NamespaceIndex)
+                    qname = ua.QualifiedName(parts[depth - 1], nid.NamespaceIndex)
+                    folders[key] = await parent.add_object(folder_id, qname)
+                parent = folders[key]
+            parents[name] = parent
+        return parents
 
     async def stop(self) -> None:
         if self._task is not None:
