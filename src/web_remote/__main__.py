@@ -43,6 +43,9 @@ def print_totp(username: str, secret: str) -> None:
 
 
 def ask_password(username: str) -> str:
+    if not sys.stdin.isatty():
+        raise ValueError("la password si chiede solo da un terminale interattivo: "
+                         "esegui il comando in una finestra del terminale")
     first = getpass.getpass(f"Password per {username} (almeno 12 caratteri): ")
     if getpass.getpass("Ripeti la password: ") != first:
         raise ValueError("le due password non coincidono")

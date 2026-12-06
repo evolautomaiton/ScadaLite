@@ -497,6 +497,8 @@ con un badge `!`; il tooltip ne spiega il motivo.
 
 ## Accesso remoto
 
+Istruzioni per gli utenti e per l'amministratore: [docs/Manuale_accesso_remoto.md](docs/Manuale_accesso_remoto.md).
+
 Un servizio separato (`python -m web_remote`) mostra le pagine del progetto HMI in un browser o
 come app installata (PWA: «Aggiungi a schermata Home» / «Installa app»). Serve solo in esercizio:
 le pagine si ridisegnano nel browser dal progetto e dai valori dei tag, e il servizio non ha
