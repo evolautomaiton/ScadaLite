@@ -228,11 +228,19 @@ class StepEditor(QGroupBox):
 
     changed = Signal(dict)
 
-    def __init__(self, registry: TagRegistry, pages: dict[str, str], macros: Callable[[], dict[str, str]]) -> None:
+    def __init__(
+        self,
+        registry: TagRegistry,
+        pages: dict[str, str],
+        macros: Callable[[], dict[str, str]],
+        popups: dict[str, list[str]] | None = None,
+    ) -> None:
+        """`popups`: pagine pop-up con i parametri che usano (id -> nomi)."""
         super().__init__("Passo selezionato")
         self.registry = registry
         self.pages = pages
         self.macros = macros
+        self.popups = popups or {}
         self.step: dict[str, Any] | None = None
         self.form = QFormLayout(self)
         self._show_empty()
@@ -319,6 +327,13 @@ class StepEditor(QGroupBox):
             if not step.get("page") and combo.count():
                 self._set("page", combo.currentData())
             self.form.addRow("Pagina", combo)
+        elif kind == "popup":
+            self._popup_fields(step)
+        elif kind == "close_popup":
+            hint = QLabel("Chiude la finestra pop-up da cui è partita la macro (es. dopo il comando); "
+                          "se la macro non è partita da una pop-up le chiude tutte.")
+            hint.setWordWrap(True)
+            self.form.addRow(hint)
         elif kind == "message":
             text = QLineEdit(str(step.get("text", "")))
             text.setPlaceholderText("testo mostrato nella barra di stato")
@@ -335,6 +350,62 @@ class StepEditor(QGroupBox):
             self.form.addRow("Macro", combo)
         elif kind == "stop":
             self.form.addRow(QLabel("La macro termina qui (utile dentro un ramo «se»)."))
+
+    def _popup_fields(self, step: dict[str, Any]) -> None:
+        combo = QComboBox()
+        for page_id in self.popups:
+            combo.addItem(f"{self.pages.get(page_id, page_id)}  ({page_id})", page_id)
+        current = step.get("page")
+        if current and combo.findData(current) < 0:
+            combo.addItem(f"{current}  (non è una pop-up)", current)
+        combo.setCurrentIndex(max(0, combo.findData(current)))
+        if not combo.count():
+            self.form.addRow(QLabel("Nessuna finestra pop-up nel progetto: creala da Pagina › Nuova finestra pop-up…"))
+            return
+        if not current:
+            self.step["page"] = combo.currentData()   # type: ignore[index]
+            self.changed.emit(dict(self.step))         # type: ignore[arg-type]
+
+        def page_changed(_i: int) -> None:
+            self._set("page", combo.currentData())
+            self.set_step(self.step)    # parametri della nuova pagina
+
+        combo.currentIndexChanged.connect(page_changed)
+        self.form.addRow("Pop-up", combo)
+        params = dict(step.get("params") or {})
+        used = self.popups.get(combo.currentData(), [])
+        names = used + [n for n in params if n not in used]
+        if not names:
+            hint = QLabel("La pagina non usa parametri: scrivi negli oggetti {nome} al posto del tag per renderla parametrica.")
+            hint.setWordWrap(True)
+            hint.setStyleSheet("color:#8a949e;")
+            self.form.addRow("Parametri", hint)
+            return
+        hint = QLabel("Per ogni parametro: il nome di un tag (es. M1_Start) oppure un testo (es. 1, Pompa nord).")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#8a949e;")
+        self.form.addRow("Parametri", hint)
+        self._params = params
+        for name in names:
+            value = tag_combo(self.registry, params.get(name, ""))
+            value.lineEdit().setPlaceholderText("tag o testo")
+            value.currentTextChanged.connect(lambda text, n=name: self._set_param(n, text))
+            label = QLabel(f"{{{name}}}")
+            if name not in used:
+                label.setStyleSheet("color:#8a949e;")
+                label.setToolTip("parametro non usato dalla pagina: lascialo vuoto per toglierlo")
+            elif not params.get(name):
+                label.setStyleSheet("color:#f39c12;")
+                label.setToolTip("parametro usato dalla pagina: manca il valore")
+            self.form.addRow(label, value)
+
+    def _set_param(self, name: str, text: str) -> None:
+        params = dict((self.step or {}).get("params") or {})
+        if text.strip():
+            params[name] = text.strip()
+        else:
+            params.pop(name, None)
+        self._set("params", params)
 
     def _ms_spin(self, key: str, value: int, special: str = "") -> QSpinBox:
         spin = QSpinBox()
@@ -455,7 +526,8 @@ class MacroEditorDialog(QDialog):
         self.tree.setHeaderHidden(True)
         self.tree.setMinimumHeight(150)
         steps_layout.addWidget(self.tree, 1)
-        self.step_editor = StepEditor(registry, {p.id: p.title for p in project.pages}, self._macro_names)
+        self.step_editor = StepEditor(registry, {p.id: p.title for p in project.pages}, self._macro_names,
+                                      {p.id: project.page_params(p) for p in project.pages if p.popup})
         steps_layout.addWidget(self.step_editor)
         right_layout.addWidget(steps_box, 1)
         splitter.addWidget(right)

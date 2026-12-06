@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from scada_core.registry import TagRegistry
 
 from .macro_editor import tag_combo
+from .params import is_param_ref
 from .widgets.shapes import ANIMATION_LABELS, ANIMATIONS, FILL_DIRECTIONS, POLYGON_PRESETS, normalize_points
 
 
@@ -428,7 +429,7 @@ class _AnimationTab(QWidget):
             tag = self.tag.currentText().strip()
             if not tag:
                 raise ValueError(f"Animazione {label}: scegli il tag")
-            if tag not in self.registry:
+            if tag not in self.registry and not is_param_ref(tag):
                 raise ValueError(f"Animazione {label}: il tag {tag!r} non è presente nella tabella tag")
             entry["tag"] = tag
         if "min" in self.fields:

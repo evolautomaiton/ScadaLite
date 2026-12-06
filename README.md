@@ -437,7 +437,8 @@ tipiche di un sinottico.
 conferma, evento e passi, con i tag scelti dall'elenco del progetto. Passi disponibili: *Scrivi
 valore* (un valore o il valore di un altro tag), *Inverti* (Bool), *Somma al valore*, *Impulso*
 (TRUE, attesa, FALSE), *Attendi* (ms), *Attendi condizione* (con tempo massimo), *Se… allora…
-altrimenti*, *Apri pagina*, *Messaggio* (barra di stato), *Esegui macro*, *Termina macro*. Le
+altrimenti*, *Apri pagina*, *Apri finestra pop-up* (con i parametri), *Chiudi finestra pop-up*,
+*Messaggio* (barra di stato), *Esegui macro*, *Termina macro*. Le
 condizioni confrontano un tag con un valore o con un altro tag (= ≠ < ≤ > ≥) e uniscono più
 confronti con E (tutte vere) oppure O (almeno una). Una macro si avvia:
 - da un **Pulsante macro**;
@@ -451,6 +452,29 @@ macro già in corso non riparte. Un errore (tag non scrivibile, valore non valid
 la ferma e compare nella barra di stato; i passi già eseguiti restano eseguiti. Interrotta durante
 un impulso (chiusura dell'HMI), il tag viene comunque riportato a FALSE. Nel JSON le macro stanno
 in `macros` (formato descritto in `src/hmi/macros.py`), le macro di pagina in `on_open`/`on_close`.
+
+**Finestre pop-up parametriche.** Una pop-up è una pagina piccola che si apre sopra le altre e resta
+in primo piano. Si chiude con la X, con Esc o con il passo macro *Chiudi finestra pop-up*. Serve a
+non duplicare i comandi: invece di due pulsanti marcia/arresto per ogni motore, si disegna una
+sola pop-up «Motore» e la macro che la apre le passa i tag del motore scelto.
+- **Crearla:** *Pagina → Nuova finestra pop-up…* (Ctrl+Maiusc+N), 400 × 300 px, oppure
+  *Proprietà pagina → Finestra pop-up* su una pagina esistente.
+- **Renderla parametrica:** negli oggetti si scrive il parametro fra graffe al posto del tag (tag
+  `{start}`, anche come parte di un nome: `{m}_Start`) e nei testi (titolo «Motore {nome}»,
+  etichette). *Proprietà pagina* elenca i parametri usati. `{value}` e `{unit}` restano il valore
+  e l'unità del tag nei testi, non sono parametri.
+- **Aprirla:** con il passo macro *Apri finestra pop-up*. Si sceglie la pop-up e, per ogni
+  parametro, il nome di un tag (`M1_Start`) o un testo (`1`, `Pompa nord`). Si apre anche con un
+  pulsante pagina o un tocco, ma senza parametri.
+- **Macro della pop-up:** i pulsanti macro della pop-up, e le sue macro di apertura e chiusura,
+  ricevono gli stessi parametri. Una macro con *Impulso* su `{start}` comanda quindi il motore
+  della finestra da cui parte. Una stessa macro può girare insieme per motori diversi.
+- **Più finestre:** pop-up con parametri diversi si aprono in finestre separate (motore 1 e motore
+  2 insieme); con gli stessi parametri la finestra già aperta torna in primo piano.
+- **In modifica:** le pop-up hanno una scheda segnata con ⧉ e si disegnano come le altre pagine.
+  In esercizio la scheda non c'è; passando in modifica le pop-up aperte si chiudono.
+- **Controlli:** la verifica del progetto segnala i parametri non passati e i tag inesistenti
+  dopo la sostituzione.
 
 **Storico dei trend.** All'apertura un trend mostra i valori ricevuti dall'avvio dell'HMI
 (fino a 20 000 campioni per tag) e chiede a MariaDB i dati più vecchi della tabella `tag_log`,
@@ -507,7 +531,7 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 244 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 250 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 

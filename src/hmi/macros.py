@@ -17,6 +17,9 @@ Nel progetto (chiave "macros"):
     {"do": "page", "page": "serbatoio"},                         apre una pagina
     {"do": "message", "text": "Pompa avviata"},                  messaggio nella barra di stato
     {"do": "macro", "macro": "altra_macro"},                     esegue un'altra macro e poi prosegue
+    {"do": "popup", "page": "motore", "params": {"start": "M1_Start", "nome": "1"}},
+                                                                 apre una finestra pop-up con i parametri
+    {"do": "close_popup"},                                       chiude la pop-up da cui è partita la macro
     {"do": "stop"}                                               termina la macro
   ]
 }
@@ -24,6 +27,8 @@ Condizione: {"match": "all" | "any", "items": [{"tag": "Level", "op": ">", "valu
                                               {"tag": "Level", "op": "<", "ref": "Level_Max"}]}
 op: = != < <= > >=. "all" = tutte vere (E), "any" = almeno una (O).
 Le pagine avviano macro con "on_open" / "on_close" (id della macro).
+Una macro avviata da una finestra pop-up riceve i parametri della finestra: nei passi i
+segnaposto {nome} vengono sostituiti (es. impulso su `{start}`), anche nelle macro che richiama.
 """
 
 from __future__ import annotations
@@ -34,11 +39,13 @@ from typing import Any, Iterable, Iterator
 
 from scada_core.errors import ConfigError
 
+from .params import clean_params, is_param_ref
+
 OPS = ("=", "!=", "<", "<=", ">", ">=")
 OP_LABELS = {"=": "=", "!=": "≠", "<": "<", "<=": "≤", ">": ">", ">=": "≥"}
 MATCHES = ("all", "any")
 MATCH_LABELS = {"all": "tutte vere (E)", "any": "almeno una vera (O)"}
-STEP_TYPES = ("set", "toggle", "add", "pulse", "wait", "wait_until", "if", "page", "message", "macro", "stop")
+STEP_TYPES = ("set", "toggle", "add", "pulse", "wait", "wait_until", "if", "page", "popup", "close_popup", "message", "macro", "stop")
 STEP_LABELS = {
     "set": "Scrivi valore",
     "toggle": "Inverti (Bool)",
@@ -48,6 +55,8 @@ STEP_LABELS = {
     "wait_until": "Attendi condizione",
     "if": "Se… allora… altrimenti",
     "page": "Apri pagina",
+    "popup": "Apri finestra pop-up",
+    "close_popup": "Chiudi finestra pop-up",
     "message": "Messaggio",
     "macro": "Esegui macro",
     "stop": "Termina macro",
@@ -153,6 +162,8 @@ def normalize_steps(raw: Any) -> list[dict[str, Any]]:
         if kind == "if":
             step["then"] = normalize_steps(item.get("then"))
             step["else"] = normalize_steps(item.get("else"))
+        if kind == "popup":
+            step["params"] = clean_params(item.get("params"))
         steps.append(step)
     return steps
 
@@ -198,6 +209,12 @@ def describe_step(step: dict[str, Any]) -> str:
         return f"se {describe_condition(step.get('when'))}"
     if kind == "page":
         return f"apri pagina {step.get('page') or '?'}"
+    if kind == "popup":
+        params = step.get("params") or {}
+        args = ", ".join(f"{k}={v}" for k, v in params.items())
+        return f"apri pop-up {step.get('page') or '?'}" + (f" ({args})" if args else "")
+    if kind == "close_popup":
+        return "chiudi pop-up"
     if kind == "message":
         return f"messaggio «{step.get('text', '')}»"
     if kind == "macro":
@@ -265,13 +282,24 @@ class MacroSpec:
                     changed += 1
             if step.get("when"):
                 changed += _rename(step["when"], renames)
+            for key, value in (step.get("params") or {}).items():   # tag passati a una pop-up
+                if value in renames:
+                    step["params"][key] = renames[value]
+                    changed += 1
         return changed
 
     def called_macros(self) -> list[str]:
         return [s["macro"] for s in walk_steps(self.steps) if s.get("do") == "macro" and s.get("macro")]
 
-    def problems(self, registry: Any, page_ids: set[str], macro_ids: set[str]) -> list[str]:
-        """Problemi di configurazione (tag inesistenti o non scrivibili, pagine e macro mancanti)."""
+    def popup_calls(self) -> list[tuple[str, dict[str, str]]]:
+        """Finestre pop-up aperte dalla macro: (pagina, parametri)."""
+        return [(str(s.get("page") or ""), dict(s.get("params") or {})) for s in walk_steps(self.steps) if s.get("do") == "popup"]
+
+    def problems(self, registry: Any, page_ids: set[str], macro_ids: set[str], popup_ids: set[str] | None = None) -> list[str]:
+        """Problemi di configurazione (tag inesistenti o non scrivibili, pagine e macro mancanti).
+
+        I tag con segnaposto ({start}) sono parametri di una pop-up: si controllano solo dopo la
+        sostituzione (nel progetto, per ogni pop-up che li riceve)."""
         problems: list[str] = []
         where = f"macro {self.id}"
         for name in condition_tags(self.trigger) if self.trigger else ():
@@ -284,15 +312,22 @@ class MacroSpec:
                 name = step.get("tag")
                 if not name:
                     problems.append(f"{label}: manca il tag")
+                elif is_param_ref(name):
+                    pass
                 elif name not in registry:
                     problems.append(f"{label}: tag {name!r} non presente nella tabella tag")
                 elif not registry.get(name).writable:
                     problems.append(f"{label}: il tag {name!r} non è scrivibile")
             for name in step_tags(step):
-                if name != step.get("tag") and name not in registry:
+                if name != step.get("tag") and name not in registry and not is_param_ref(name):
                     problems.append(f"{label}: tag {name!r} non presente nella tabella tag")
             if kind == "page" and step.get("page") not in page_ids:
                 problems.append(f"{label}: pagina {step.get('page')!r} inesistente")
+            if kind == "popup":
+                if step.get("page") not in page_ids:
+                    problems.append(f"{label}: pagina {step.get('page')!r} inesistente")
+                elif popup_ids is not None and step.get("page") not in popup_ids:
+                    problems.append(f"{label}: la pagina {step.get('page')!r} non è una finestra pop-up")
             if kind == "macro" and step.get("macro") not in macro_ids:
                 problems.append(f"{label}: macro {step.get('macro')!r} inesistente")
             if kind in ("if", "wait_until") and not normalize_condition(step.get("when"))["items"]:

@@ -67,6 +67,7 @@ def main(argv: list[str] | None = None) -> None:
         on_project_loaded=lambda p: runtime.subscribe(p.tag_names()),
         tag_config=runtime.tag_config,
         on_tags_saved=runtime.reload,
+        subscribe_tags=runtime.subscribe,
     )
     window.resize(min(project.canvas.width + 40, 1600), min(project.canvas.height + 90, 1000))
     window.show()

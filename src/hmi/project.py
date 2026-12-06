@@ -26,6 +26,12 @@ Visibilità condizionata di un widget (tag Bool facoltativi):
 
 Macro (sequenze di comandi sui tag, vedi `macros.py`): elenco "macros" del progetto; una pagina
 le avvia con "on_open" / "on_close", l'oggetto macro_button a comando, una condizione come evento.
+
+Finestra pop-up: pagina con "popup": true. Non compare fra le schede in esercizio: si apre sopra
+le altre (passo macro "popup", pulsante pagina o tocco), resta in primo piano e si chiude con la
+X, con Esc o con il passo macro "close_popup". Nei tag e nei testi dei suoi oggetti i segnaposto
+{nome} sono i parametri passati dalla macro (vedi `params.py`): un'unica pop-up «Motore» serve
+tutti i motori.
 """
 
 from __future__ import annotations
@@ -43,6 +49,7 @@ from scada_core.errors import ConfigError
 from scada_core.registry import TagRegistry
 
 from .macros import MacroSpec
+from .params import is_param_ref, param_names, substitute
 
 FORMAT_VERSION = 1
 
@@ -194,9 +201,12 @@ class PageSpec:
     scale: str | None = None                 # none | fit | stretch; None = quello del progetto
     on_open: str | None = None               # macro eseguita all'apertura della pagina
     on_close: str | None = None              # macro eseguita lasciando la pagina
+    popup: bool = False                      # finestra pop-up (in primo piano, con parametri)
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"id": self.id, "title": self.title}
+        if self.popup:
+            data["popup"] = True
         if self.width:
             data["width"] = self.width
         if self.height:
@@ -300,6 +310,7 @@ class HmiProject:
                     scale=_scale_mode(page_data.get("scale"), None),
                     on_open=page_data.get("on_open") or None,
                     on_close=page_data.get("on_close") or None,
+                    popup=_flag(page_data.get("popup", False)),
                 )
             )
         if not pages:
@@ -384,8 +395,45 @@ class HmiProject:
             yield from page.widgets
 
     def tag_names(self) -> set[str]:
+        """Tag da seguire: quelli degli oggetti e delle macro, e quelli che le macro passano alle pop-up."""
         names = {name for w in self.all_widgets() for name in w.tag_refs()}
-        return names | {name for m in self.macros for name in m.tag_refs()}
+        names |= {name for m in self.macros for name in m.tag_refs()}
+        for macro in self.macros:
+            for page_id, params in macro.popup_calls():
+                names |= set(self.popup_tag_refs(page_id, params))
+        return {n for n in names if not is_param_ref(n)}
+
+    # ---- finestre pop-up ----------------------------------------------------
+    def popup_ids(self) -> set[str]:
+        return {p.id for p in self.pages if p.popup}
+
+    def page_macros(self, page: PageSpec) -> list[MacroSpec]:
+        """Macro avviate dalla pagina (pulsanti, tocchi, apertura/chiusura) e quelle che richiamano."""
+        ids = [w.props.get("macro") for w in page.widgets if w.type == "macro_button"]
+        ids += [w.touch().get("macro") for w in page.widgets]
+        ids += [page.on_open, page.on_close]
+        result: list[MacroSpec] = []
+        pending = [i for i in ids if i]
+        while pending:
+            macro = self.macro(pending.pop(0))
+            if macro is not None and macro not in result:
+                result.append(macro)
+                pending += macro.called_macros()
+        return result
+
+    def page_params(self, page: PageSpec) -> list[str]:
+        """Parametri usati dalla pagina: segnaposto nel titolo, negli oggetti e nelle sue macro."""
+        sources: list[Any] = [page.title, [w.to_dict() for w in page.widgets]]
+        sources += [m.to_dict() for m in self.page_macros(page)]
+        return param_names(sources)
+
+    def popup_tag_refs(self, page_id: str, params: dict[str, Any]) -> list[str]:
+        """Tag effettivi di una pop-up aperta con `params` (oggetti e macro della pagina)."""
+        page = self.page(page_id)
+        if page is None:
+            return []
+        names = [n for w in page.widgets for n in w.tag_refs()] + [n for m in self.page_macros(page) for n in m.tag_refs()]
+        return list(dict.fromkeys(substitute(names, params)))
 
     def rename_tags(self, renames: dict[str, str]) -> int:
         """Aggiorna i riferimenti ai tag rinominati (tag del widget, condizioni, serie e indicatori)."""
@@ -407,7 +455,9 @@ class HmiProject:
 
     def widgets_using(self, tag: str) -> list[str]:
         users = [w.id for w in self.all_widgets() if tag in w.tag_refs()]
-        return users + [f"macro {m.name}" for m in self.macros if tag in m.tag_refs()]
+        users += [f"macro {m.name}" for m in self.macros if tag in m.tag_refs()]
+        return users + [f"macro {m.name} (parametro pop-up)" for m in self.macros
+                        if any(tag in params.values() for _page, params in m.popup_calls())]
 
     def validate(self, registry: TagRegistry, known_types: Iterable[str]) -> list[str]:
         """Problemi non bloccanti (il widget viene comunque mostrato, disabilitato)."""
@@ -417,7 +467,7 @@ class HmiProject:
             if widget.type not in known:
                 problems.append(f"widget {widget.id}: tipo {widget.type!r} sconosciuto (disponibili: {sorted(known)})")
             for name in widget.tag_refs():
-                if name not in registry:
+                if name not in registry and not is_param_ref(name):
                     problems.append(f"widget {widget.id}: tag {name!r} non presente nella tabella tag")
             for name in widget.condition_tags():
                 tag = registry.get(name) if name in registry else None
@@ -437,6 +487,19 @@ class HmiProject:
             for key, macro_id in (("apertura", page.on_open), ("chiusura", page.on_close)):
                 if macro_id and macro_id not in macro_ids:
                     problems.append(f"pagina {page.id}: macro di {key} {macro_id!r} inesistente")
+            used = param_names([w.to_dict() for w in page.widgets])
+            if used and not page.popup:
+                problems.append(f"pagina {page.id}: usa i parametri {', '.join('{' + n + '}' for n in used)} ma non è una finestra pop-up")
         for macro in self.macros:
-            problems += macro.problems(registry, page_ids, macro_ids)
-        return problems
+            problems += macro.problems(registry, page_ids, macro_ids, self.popup_ids())
+            for page_id, params in macro.popup_calls():
+                page = self.page(page_id)
+                if page is None or not page.popup:
+                    continue
+                missing = [n for n in self.page_params(page) if n not in params]
+                if missing:
+                    problems.append(f"macro {macro.id}: pop-up {page_id} senza i parametri {', '.join(missing)}")
+                for name in self.popup_tag_refs(page_id, params):
+                    if not is_param_ref(name) and name not in registry:
+                        problems.append(f"macro {macro.id}: pop-up {page_id}, tag {name!r} non presente nella tabella tag")
+        return list(dict.fromkeys(problems))

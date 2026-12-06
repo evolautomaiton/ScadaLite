@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import copy
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Iterable
 
 from loguru import logger
 from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QAction,
     QResizeEvent,
+    QCloseEvent,
     QColor,
     QContextMenuEvent,
     QDragEnterEvent,
@@ -21,6 +22,7 @@ from PySide6.QtGui import (
     QMouseEvent,
     QPainter,
     QPaintEvent,
+    QShortcut,
 )
 from PySide6.QtWidgets import (
     QDialog,
@@ -38,6 +40,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTabWidget,
     QToolBar,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -49,7 +52,8 @@ from .alarms import AlarmManager, AlarmPanel
 
 from .editor import WIDGET_MIME, PageDialog, PropertiesDialog, WidgetPalette, new_widget_spec
 from .graphics import load_image, resolve_path
-from .macro_engine import MacroEngine
+from .macro_engine import MacroEngine, run_key
+from .params import params_key, substitute, substitute_text
 from .project import HmiProject, PageSpec, WidgetSpec
 from .tag_bus import TagBus
 from .widgets import WIDGET_TYPES, HmiWidget, MacroButtonWidget, PageButtonWidget, ShapeWidget, create_widget
@@ -70,12 +74,16 @@ class PageCanvas(QWidget):
     macro_requested = Signal(str, str)                  # pulsante macro premuto: id macro, origine
     new_page_requested = Signal()
 
-    def __init__(self, page: PageSpec, project: HmiProject, bus: TagBus, registry: TagRegistry) -> None:
+    def __init__(
+        self, page: PageSpec, project: HmiProject, bus: TagBus, registry: TagRegistry, params: dict[str, Any] | None = None
+    ) -> None:
+        """`params`: parametri di una finestra pop-up, sostituiti nei segnaposto {nome} degli oggetti."""
         super().__init__()
         self.page = page
         self.project = project
         self.bus = bus
         self.registry = registry
+        self.params = dict(params or {})
         self.edit_mode = False
         self.selected: HmiWidget | None = None
         self.setFixedSize(*project.page_size(page))
@@ -91,6 +99,8 @@ class PageCanvas(QWidget):
         return self.project.path.parent if self.project.path else Path.cwd()
 
     def _create(self, spec: WidgetSpec) -> HmiWidget:
+        if self.params:   # pop-up: oggetti con i parametri al posto dei segnaposto
+            spec = WidgetSpec.from_dict(substitute(spec.to_dict(), self.params), f"pop-up {self.page.id}")
         return create_widget(spec, self.bus, self.registry, self, base_dir=self.base_dir)
 
     # ---- widget ---------------------------------------------------------------
@@ -128,7 +138,7 @@ class PageCanvas(QWidget):
         for widget in self.widgets:
             if isinstance(widget, MacroButtonWidget):
                 widget.set_macros(macros)
-                widget.set_running(widget.target in running)
+                widget.set_running(run_key(widget.target, self.params) in running)
 
     def _snap(self, value: int) -> int:
         grid = max(1, self.project.canvas.grid)
@@ -259,7 +269,7 @@ class PageCanvas(QWidget):
 
     def edit_page(self) -> bool:
         dialog = PageDialog(self.page, self.project.canvas, self.base_dir, self.window(),
-                            macros={m.id: m.name for m in self.project.macros})
+                            macros={m.id: m.name for m in self.project.macros}, project=self.project)
         if dialog.exec() != PageDialog.DialogCode.Accepted:
             return False
         if dialog.apply():
@@ -464,6 +474,36 @@ class PageHost(QStackedWidget):
         self.fit()
 
 
+class PopupWindow(QWidget):
+    """Finestra pop-up: una pagina a dimensione reale, sempre in primo piano, chiusa con X o Esc."""
+
+    closed = Signal(object)
+
+    def __init__(self, canvas: PageCanvas, parent: QWidget) -> None:
+        flags = (Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.CustomizeWindowHint
+                 | Qt.WindowType.WindowTitleHint | Qt.WindowType.WindowCloseButtonHint)
+        super().__init__(parent, flags)
+        self.canvas = canvas
+        self.page = canvas.page
+        self.params = canvas.params
+        self.key = (canvas.page.id, params_key(canvas.params))
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setWindowTitle(substitute_text(canvas.page.title, canvas.params))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(canvas)
+        self.setFixedSize(canvas.size())
+        QShortcut(QKeySequence(Qt.Key.Key_Escape), self, activated=self.close)
+        self._closed = False
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if not self._closed:
+            self._closed = True
+            self.canvas.detach()
+            self.closed.emit(self)
+        event.accept()
+
+
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -475,11 +515,13 @@ class MainWindow(QMainWindow):
         on_project_loaded: Callable[[HmiProject], None] | None = None,
         tag_config: TagConfiguration | None = None,
         on_tags_saved: Callable[[], TagRegistry] | None = None,
+        subscribe_tags: Callable[[Iterable[str]], None] | None = None,
     ) -> None:
         """`on_project_loaded` riceve il progetto dopo un caricamento e dopo ogni modifica dei
         tag collegati (nuovo widget, tag cambiato): serve a iscrivere i tag nuovi alla sorgente.
         `tag_config` abilita l'editor di tag e connessioni; dopo il salvataggio `on_tags_saved`
-        ricarica tabella e sorgente e restituisce il nuovo registro."""
+        ricarica tabella e sorgente e restituisce il nuovo registro. `subscribe_tags` iscrive alla
+        sorgente i tag di una finestra pop-up appena aperta."""
         super().__init__()
         self.bus = bus
         self.registry = registry
@@ -488,11 +530,14 @@ class MainWindow(QMainWindow):
         self._on_project_loaded = on_project_loaded
         self.tag_config = tag_config
         self._on_tags_saved = on_tags_saved
+        self._subscribe_tags = subscribe_tags
+        self.popups: dict[tuple[str, str], PopupWindow] = {}
         self.alarms = AlarmManager(bus, registry, self)
         self._dirty = False
         self._rebuilding = False
         self.canvases: list[PageCanvas] = []
-        self.macro_engine = MacroEngine(bus, registry, project, self.show_page, self)
+        self.macro_engine = MacroEngine(bus, registry, project, self.show_page, self,
+                                        open_popup=self.open_popup, close_popup=self.close_popup)
         self.macro_engine.started.connect(lambda _id, _src: self._refresh_macro_buttons())
         self.macro_engine.finished.connect(lambda _id, _ok, _err: self._refresh_macro_buttons())
         self.macro_engine.message.connect(self._show_macro_message)
@@ -579,6 +624,8 @@ class MainWindow(QMainWindow):
 
         page_menu = self.menuBar().addMenu("&Pagina")
         self.new_page_action = self._add_action(page_menu, "&Nuova pagina…", QKeySequence("Ctrl+T"), self.new_page)
+        self.new_popup_action = self._add_action(page_menu, "Nuova &finestra pop-up…", QKeySequence("Ctrl+Shift+N"),
+                                                 lambda: self.new_page(popup=True))
         self.page_action = self._add_action(
             page_menu, "&Proprietà pagina…", QKeySequence("Ctrl+P"), lambda: self.current_canvas and self.current_canvas.edit_page()
         )
@@ -589,6 +636,7 @@ class MainWindow(QMainWindow):
         self.delete_page_action = self._add_action(page_menu, "&Elimina pagina…", QKeySequence(), self.delete_page)
         self.page_actions = (
             self.new_page_action,
+            self.new_popup_action,
             self.page_action,
             self.page_left_action,
             self.page_right_action,
@@ -655,6 +703,7 @@ class MainWindow(QMainWindow):
         return action
 
     def _build_pages(self) -> None:
+        self.close_popups()
         self._rebuilding = True   # svuotare e riempire le schede non conta come cambio di pagina
         for canvas in self.canvases:
             canvas.detach()
@@ -672,6 +721,7 @@ class MainWindow(QMainWindow):
         self.edit_toolbar.hide()
         self.macro_engine.active = True
         self._rebuilding = False
+        self._update_tabs()
         self._update_edit_actions()
         self._dirty = False
         self._update_title()
@@ -690,7 +740,7 @@ class MainWindow(QMainWindow):
         host = PageHost(canvas)
         index = len(self.canvases) if index is None else index
         self.canvases.insert(index, canvas)
-        self.tabs.insertTab(index, host, page.title)
+        self.tabs.insertTab(index, host, self._tab_title(page))
         host.update_mode()
         return canvas
 
@@ -711,7 +761,8 @@ class MainWindow(QMainWindow):
             self.showNormal()
 
     def _on_page_changed(self, canvas: PageCanvas) -> None:
-        self.tabs.setTabText(self.canvases.index(canvas), canvas.page.title)
+        self.tabs.setTabText(self.canvases.index(canvas), self._tab_title(canvas.page))
+        self._update_tabs()
         self._refresh_page_links()
         self._update_hosts()  # dimensioni o adattamento cambiati (anche il predefinito del progetto)
 
@@ -719,28 +770,99 @@ class MainWindow(QMainWindow):
         for canvas in self.canvases:
             canvas.refresh_page_links()
 
+    @staticmethod
+    def _tab_title(page: PageSpec) -> str:
+        return f"{page.title}  ⧉" if page.popup else page.title
+
+    def _update_tabs(self) -> None:
+        """Le pagine pop-up hanno una scheda solo in modifica; in esercizio si aprono come finestre."""
+        edit = self.edit_mode
+        for index, canvas in enumerate(self.canvases):
+            self.tabs.setTabVisible(index, edit or not canvas.page.popup)
+            self.tabs.setTabToolTip(index, "Finestra pop-up: in esercizio si apre sopra le altre pagine" if canvas.page.popup else "")
+        current = self.current_canvas
+        if not edit and current is not None and current.page.popup:
+            index = next((i for i, c in enumerate(self.canvases) if not c.page.popup), -1)
+            if index >= 0:
+                self.tabs.setCurrentIndex(index)
+
     # ---- pagine ------------------------------------------------------------
     def show_page(self, page_id: str) -> bool:
         index = next((i for i, c in enumerate(self.canvases) if c.page.id == page_id), -1)
         if index < 0:
             self.statusBar().showMessage(f"Pagina {page_id!r} inesistente", 5000)
             return False
+        if self.canvases[index].page.popup and not self.edit_mode:
+            return self.open_popup(page_id, {})
         self.tabs.setCurrentIndex(index)
         return True
 
-    def new_page(self, *, ask: bool = True, title: str | None = None) -> PageCanvas | None:
-        """Nuova pagina dopo quella corrente. `ask=False` salta il dialogo (test, automazioni)."""
+    # ---- finestre pop-up -------------------------------------------------
+    def open_popup(self, page_id: str, params: dict[str, Any] | None = None, source: str = "") -> bool:
+        """Apre (o porta in primo piano, se già aperta con gli stessi parametri) una finestra pop-up."""
+        page = self.project.page(page_id)
+        if page is None:
+            self.statusBar().showMessage(f"Finestra pop-up {page_id!r} inesistente", 5000)
+            return False
+        params = {str(k): v for k, v in (params or {}).items()}
+        key = (page.id, params_key(params))
+        popup = self.popups.get(key)
+        if popup is None:
+            canvas = PageCanvas(page, self.project, self.bus, self.registry, params)
+            popup = PopupWindow(canvas, self)
+            canvas.navigate.connect(self.show_page)
+            canvas.macro_requested.connect(lambda macro_id, src, p=popup: self.macro_engine.run(macro_id, src, p.params, p))
+            popup.closed.connect(self._popup_closed)
+            self.popups[key] = popup
+            if self._subscribe_tags is not None:
+                self._subscribe_tags(self.project.popup_tag_refs(page.id, params))
+            canvas.refresh_macros(frozenset(self.macro_engine.runs))
+            offset = 30 * (len(self.popups) - 1)
+            center = self.geometry().center()
+            popup.move(center.x() - popup.width() // 2 + offset, center.y() - popup.height() // 2 + offset)
+            popup.show()
+            logger.info("Pop-up {} aperta{}", page.id, f" ({params_key(params)})" if params else "")
+            if page.on_open:
+                self.macro_engine.run(page.on_open, f"apertura pop-up {popup.windowTitle()}", params, popup)
+        popup.raise_()
+        popup.activateWindow()
+        return True
+
+    def close_popup(self, popup: Any = None) -> None:
+        """Chiude la pop-up indicata; None (macro non partita da una pop-up) = tutte."""
+        if isinstance(popup, PopupWindow):
+            popup.close()
+        else:
+            self.close_popups()
+
+    def close_popups(self) -> None:
+        for popup in list(self.popups.values()):
+            popup.close()
+
+    def _popup_closed(self, popup: PopupWindow) -> None:
+        if self.popups.get(popup.key) is popup:
+            del self.popups[popup.key]
+        page = popup.page
+        if page.on_close and self.project.page(page.id) is page:
+            self.macro_engine.run(page.on_close, f"chiusura pop-up {popup.windowTitle()}", popup.params)
+
+    def new_page(self, *, ask: bool = True, title: str | None = None, popup: bool = False) -> PageCanvas | None:
+        """Nuova pagina dopo quella corrente. `ask=False` salta il dialogo (test, automazioni).
+        `popup`: finestra pop-up, piccola (400 × 300)."""
         if not self.edit_mode:
             return None
+        base = "Pop-up" if popup else "Pagina"
         n = len(self.project.pages) + 1
-        while any(p.title == f"Pagina {n}" for p in self.project.pages):
+        while any(p.title == f"{base} {n}" for p in self.project.pages):
             n += 1
-        page = PageSpec(id="", title=title or f"Pagina {n}")
+        page = PageSpec(id="", title=title or f"{base} {n}", popup=popup)
         current = self.current_canvas
-        if current is not None:  # stesse dimensioni della pagina da cui si parte
+        if popup:
+            page.width, page.height = 400, 300
+        elif current is not None and not current.page.popup:  # stesse dimensioni della pagina da cui si parte
             page.width, page.height = current.page.width, current.page.height
         if ask:
-            dialog = PageDialog(page, self.project.canvas, self._base_dir(), self, new=True)
+            dialog = PageDialog(page, self.project.canvas, self._base_dir(), self, new=True, project=self.project)
             if dialog.exec() != PageDialog.DialogCode.Accepted:
                 return None
             dialog.apply()
@@ -750,9 +872,10 @@ class MainWindow(QMainWindow):
         canvas = self._add_page_tab(page, index)
         canvas.set_edit_mode(True)
         self.tabs.setCurrentIndex(index)
+        self._update_tabs()
         self._refresh_page_links()
         self._mark_dirty()
-        self.statusBar().showMessage(f"Pagina «{page.title}» creata (id {page.id})", 5000)
+        self.statusBar().showMessage(f"{'Finestra pop-up' if page.popup else 'Pagina'} «{page.title}» creata (id {page.id})", 5000)
         return canvas
 
     def delete_page(self, *, confirm: bool = True) -> bool:
@@ -847,10 +970,13 @@ class MainWindow(QMainWindow):
     # ---- modalità modifica ---------------------------------------------
     def set_edit_mode(self, enabled: bool) -> None:
         self.macro_engine.active = not enabled   # in modifica eventi e macro di pagina non partono
+        if enabled:
+            self.close_popups()
         for canvas in self.canvases:
             canvas.set_edit_mode(enabled)
         self._update_hosts()
         self.edit_action.setChecked(enabled)
+        self._update_tabs()
         self.palette_dock.setVisible(enabled)
         self.edit_toolbar.setVisible(enabled)
         self.tabs.setMovable(enabled)  # in modifica le schede si riordinano trascinandole
@@ -900,7 +1026,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "page_actions"):
             index = self.tabs.currentIndex()
             for action in self.page_actions:
-                action.setEnabled(self.edit_mode and (canvas is not None or action is self.new_page_action))
+                action.setEnabled(self.edit_mode and (canvas is not None or action in (self.new_page_action, self.new_popup_action)))
             self.delete_page_action.setEnabled(self.edit_mode and len(self.canvases) > 1)
             self.page_left_action.setEnabled(self.edit_mode and index > 0)
             self.page_right_action.setEnabled(self.edit_mode and 0 <= index < len(self.canvases) - 1)
@@ -936,6 +1062,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # type: ignore[no-untyped-def]
         if self._confirm_discard():
+            self.close_popups()
             self.macro_engine.stop_all()   # un impulso in corso viene chiuso (FALSE)
             event.accept()
         else:
@@ -949,7 +1076,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_macro_buttons(self) -> None:
         running = set(self.macro_engine.runs)
-        for canvas in self.canvases:
+        for canvas in self.canvases + [p.canvas for p in self.popups.values()]:
             canvas.refresh_macros(running)
 
     def _show_macro_message(self, text: str, error: bool) -> None:

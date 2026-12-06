@@ -1,7 +1,9 @@
 """Esecuzione delle macro nel thread GUI, senza bloccarlo: attese e impulsi passano da QTimer.
 
 - `run(id)` avvia una macro; se è già in corso la nuova richiesta viene ignorata (niente
-  sequenze sovrapposte sugli stessi comandi).
+  sequenze sovrapposte sugli stessi comandi). Con i parametri di una pop-up (`params`) la stessa
+  macro può girare insieme per oggetti diversi (motore 1 e motore 2): conta la coppia
+  macro + parametri, e nei passi i segnaposto {nome} sono sostituiti.
 - Eventi: la condizione `trigger` di una macro la avvia quando passa da falsa a vera (fronte di
   salita); all'avvio dell'HMI una condizione già vera non la fa partire. Attivi solo in esercizio.
 - Pagine: `page_shown(id)` esegue on_close della pagina lasciata e on_open della nuova.
@@ -24,6 +26,7 @@ from scada_core.models import TagValue, TagValueError, coerce_value
 from scada_core.registry import TagRegistry
 
 from .macros import MAX_DEPTH, MacroSpec, compare, condition_tags, describe_condition, describe_step, normalize_condition
+from .params import is_param_ref, params_key, substitute
 from .project import HmiProject
 from .tag_bus import TagBus
 
@@ -55,13 +58,24 @@ def evaluate(condition: Any, read: Callable[[str], Any]) -> bool | None:
     return all(results) if group["match"] == "all" else any(results)
 
 
+def run_key(macro_id: str, params: dict[str, Any] | None = None) -> str:
+    """Chiave di un'esecuzione: la macro, più i parametri se avviata da una pop-up."""
+    key = params_key(params)
+    return f"{macro_id}|{key}" if key else macro_id
+
+
 class MacroRun:
     """Una macro in esecuzione: pila di (passi, indice) per i rami dei "se" e le macro chiamate."""
 
-    def __init__(self, engine: "MacroEngine", macro: MacroSpec, source: str) -> None:
+    def __init__(
+        self, engine: "MacroEngine", macro: MacroSpec, source: str, params: dict[str, Any] | None = None, origin: Any = None
+    ) -> None:
         self.engine = engine
         self.macro = macro
         self.source = source
+        self.params = dict(params or {})
+        self.origin = origin                  # pop-up da cui è partita (per «chiudi pop-up»)
+        self.key = run_key(macro.id, self.params)
         self.stack: list[list[Any]] = [[macro.steps, 0, macro.id]]
         self.written: dict[str, tuple[Any, datetime]] = {}
         self.deadline: float | None = None             # scadenza dell'attesa condizione in corso
@@ -88,6 +102,8 @@ class MacroRun:
 
     def write(self, name: str, raw: Any) -> None:
         registry = self.engine.registry
+        if is_param_ref(name):
+            raise MacroError(f"parametro {name} non passato alla macro (va avviata da una pop-up che lo riceve)")
         if not name or name not in registry:
             raise MacroError(f"tag {name!r} non presente nella tabella tag")
         tag = registry.get(name)
@@ -121,7 +137,7 @@ class MacroRun:
                 budget -= 1
                 if budget <= 0:
                     raise MacroError("troppi passi senza attese: macro fermata")
-                delay = self.execute(steps[index])
+                delay = self.execute(substitute(steps[index], self.params) if self.params else steps[index])
                 if delay is not None:
                     self.timer.start(max(0, int(delay)))
                     return
@@ -168,6 +184,11 @@ class MacroRun:
             elif kind == "page":
                 if not self.engine.navigate(str(step.get("page") or "")):
                     raise MacroError(f"pagina {step.get('page')!r} inesistente")
+            elif kind == "popup":
+                if not self.engine.open_popup(str(step.get("page") or ""), dict(step.get("params") or {}), self.macro.name):
+                    raise MacroError(f"finestra pop-up {step.get('page')!r} inesistente")
+            elif kind == "close_popup":
+                self.engine.close_popup(self.origin)
             elif kind == "message":
                 self.engine.message.emit(str(step.get("text") or ""), False)
             elif kind == "macro":
@@ -217,12 +238,19 @@ class MacroEngine(QObject):
         project: HmiProject,
         navigate: Callable[[str], bool],
         parent: QObject | None = None,
+        *,
+        open_popup: Callable[[str, dict[str, Any], str], bool] | None = None,
+        close_popup: Callable[[Any], None] | None = None,
     ) -> None:
+        """`open_popup(pagina, parametri, origine)` apre una finestra pop-up; `close_popup(pop-up)`
+        chiude quella da cui è partita la macro (None = tutte)."""
         super().__init__(parent)
         self.bus = bus
         self.registry = registry
         self.project = project
         self.navigate = navigate
+        self.open_popup = open_popup or (lambda _page, _params, _source: False)
+        self.close_popup = close_popup or (lambda _origin: None)
         self.active = True                 # eventi e pagine: solo in esercizio
         self.runs: dict[str, MacroRun] = {}
         self._trigger_state: dict[str, bool | None] = {}
@@ -254,41 +282,43 @@ class MacroEngine(QObject):
                 self._trigger_state[macro_id] = self._evaluate_trigger(self.project.macro(macro_id))
 
     # ---- esecuzione ----
-    def is_running(self, macro_id: str) -> bool:
-        return macro_id in self.runs
+    def is_running(self, macro_id: str, params: dict[str, Any] | None = None) -> bool:
+        return run_key(macro_id, params) in self.runs
 
-    def run(self, macro_id: str | None, source: str = "") -> bool:
+    def run(self, macro_id: str | None, source: str = "", params: dict[str, Any] | None = None, origin: Any = None) -> bool:
         macro = self.project.macro(macro_id)
         if macro is None:
             self.message.emit(f"Macro {macro_id!r} inesistente", True)
             return False
-        return self.run_spec(macro, source)
+        return self.run_spec(macro, source, params, origin)
 
-    def run_spec(self, macro: MacroSpec, source: str = "") -> bool:
+    def run_spec(self, macro: MacroSpec, source: str = "", params: dict[str, Any] | None = None, origin: Any = None) -> bool:
         """Esegue `macro` anche se non è (ancora) nel progetto, es. «Esegui ora» dall'editor."""
-        if macro.id in self.runs:
-            logger.info("Macro {} già in esecuzione: avvio da {} ignorato", macro.id, source or "comando")
+        key = run_key(macro.id, params)
+        if key in self.runs:
+            logger.info("Macro {} già in esecuzione: avvio da {} ignorato", key, source or "comando")
             return False
-        run = MacroRun(self, macro, source)
-        self.runs[macro.id] = run
-        logger.info("Macro {} avviata ({})", macro.id, source or "comando")
+        run = MacroRun(self, macro, source, params, origin)
+        self.runs[key] = run
+        logger.info("Macro {} avviata ({})", key, source or "comando")
         self.started.emit(macro.id, source)
         run.advance()
         return True
 
-    def stop(self, macro_id: str) -> None:
-        run = self.runs.pop(macro_id, None)
+    def stop(self, key: str) -> None:
+        """Ferma un'esecuzione (chiave di `runs`: id della macro, con i parametri se ne ha)."""
+        run = self.runs.pop(key, None)
         if run is not None:
             run.cancel()
-            logger.info("Macro {} interrotta", macro_id)
+            logger.info("Macro {} interrotta", key)
 
     def stop_all(self) -> None:
         for macro_id in list(self.runs):
             self.stop(macro_id)
 
     def _finished(self, run: MacroRun, ok: bool, error: str) -> None:
-        if self.runs.get(run.macro.id) is run:
-            del self.runs[run.macro.id]
+        if self.runs.get(run.key) is run:
+            del self.runs[run.key]
         if ok:
             logger.info("Macro {} completata", run.macro.id)
         else:

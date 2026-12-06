@@ -51,7 +51,8 @@ from scada_core.models import TagDefinition
 from scada_core.registry import TagRegistry
 
 from .graphics import IMAGE_FILTER, project_relative
-from .project import MAX_PAGE_SIZE, MIN_PAGE_SIZE, PAGE_FITS, SCALE_LABELS, SCALE_MODES, CanvasSpec, PageSpec, WidgetSpec
+from .params import is_param_ref
+from .project import MAX_PAGE_SIZE, MIN_PAGE_SIZE, PAGE_FITS, SCALE_LABELS, SCALE_MODES, CanvasSpec, HmiProject, PageSpec, WidgetSpec
 from .tag_bus import TagBus
 from .widgets import WIDGET_TYPES, HmiWidget, PropDef
 from .graphics import FITS
@@ -305,7 +306,7 @@ class _SeriesEdit(QWidget):
         name = self.tag_combo.currentText().strip()
         if not name:
             return
-        if name not in self.registry:
+        if name not in self.registry and not is_param_ref(name):
             QMessageBox.warning(self, "Tag sconosciuto", f"Il tag {name!r} non è presente nella tabella tag.")
             return
         if name in [e["tag"] for e in self.value()]:
@@ -516,7 +517,7 @@ class _PointersEdit(QWidget):
             if p["source"] == "tag":
                 if not p["tag"]:
                     raise ValueError(f"{name}: scegli il tag")
-                if p["tag"] not in self.registry:
+                if p["tag"] not in self.registry and not is_param_ref(p["tag"]):
                     raise ValueError(f"{name}: il tag {p['tag']!r} non è presente nella tabella tag")
                 entry["tag"] = p["tag"]
             else:
@@ -1138,6 +1139,8 @@ class PropertiesDialog(QDialog):
         text = combo.currentText().strip()
         if text in ("", NO_TAG):
             return None
+        if is_param_ref(text):
+            return text   # parametro di una pop-up
         if text not in self.registry:
             raise ValueError(f"Il tag {text!r} ({what}) non è presente nella tabella tag")
         tag = self.registry.get(text)
@@ -1183,6 +1186,9 @@ class PropertiesDialog(QDialog):
         tag = self._selected_tag()
         if name is None:
             text = "<span style='color:#8a949e'>widget non collegato</span>"
+        elif tag is None and is_param_ref(name):
+            text = ("<span style='color:#3498db'>parametro della finestra pop-up: il tag lo passa la macro che la apre"
+                    "</span>")
         elif tag is None:
             text = f"<span style='color:#e74c3c'>tag {name!r} non presente nella tabella tag</span>"
         else:
@@ -1206,7 +1212,7 @@ class PropertiesDialog(QDialog):
         if widget_id != self.spec.id and widget_id in self.taken_ids:
             raise ValueError(f"Esiste già un widget con id {widget_id!r}")
         tag_name = self.selected_tag_name()
-        if tag_name is not None and tag_name not in self.registry:
+        if tag_name is not None and tag_name not in self.registry and not is_param_ref(tag_name):
             raise ValueError(f"Il tag {tag_name!r} non è presente nella tabella tag")
         hide_tag = self._condition_tag(self.hide_combo, "nascondi se")
         disable_tag = self._condition_tag(self.disable_combo, "disattiva se")
@@ -1262,11 +1268,14 @@ class PageDialog(QDialog):
         *,
         new: bool = False,
         macros: dict[str, str] | None = None,
+        project: HmiProject | None = None,
     ) -> None:
-        """`macros`: macro del progetto (id -> nome) avviabili all'apertura/chiusura della pagina."""
+        """`macros`: macro del progetto (id -> nome) avviabili all'apertura/chiusura della pagina.
+        `project`: per mostrare i parametri usati da una finestra pop-up."""
         super().__init__(parent)
         self.page = page
         self.canvas = canvas
+        self.project = project
         self.setWindowTitle("Nuova pagina" if new else f"Proprietà pagina — {page.title}")
         self.setMinimumWidth(460)
         form = QFormLayout(self)
@@ -1277,6 +1286,16 @@ class PageDialog(QDialog):
             id_label = QLabel(f"<span style='color:#8a949e'>{page.id}</span>")
             id_label.setToolTip("Identificativo usato dai pulsanti di navigazione: non cambia rinominando la pagina")
             form.addRow("Id", id_label)
+        self.popup_check = QCheckBox("Finestra pop-up: piccola, in primo piano, aperta da una macro con i parametri")
+        self.popup_check.setChecked(page.popup)
+        self.popup_check.setToolTip("In esercizio non ha una scheda: si apre sopra le altre pagine e si chiude con la X, con Esc\n"
+                                    "o con il passo macro «Chiudi finestra pop-up».")
+        form.addRow("Tipo", self.popup_check)
+        self.params_label = QLabel()
+        self.params_label.setWordWrap(True)
+        self.params_label.setTextFormat(Qt.TextFormat.RichText)
+        form.addRow("", self.params_label)
+        self.popup_check.toggled.connect(self._update_params_info)
 
         self.width_spin = QSpinBox()
         self.height_spin = QSpinBox()
@@ -1338,6 +1357,20 @@ class PageDialog(QDialog):
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
         self._update_size_info()
+        self._update_params_info()
+
+    def _update_params_info(self) -> None:
+        popup = self.popup_check.isChecked()
+        names = self.project.page_params(self.page) if self.project is not None else []
+        if popup and names:
+            text = "Parametri usati: " + ", ".join(f"<b>{{{n}}}</b>" for n in names) + ". La macro che apre la pop-up passa un valore per ognuno."
+        elif popup:
+            text = ("Negli oggetti scrivi i parametri fra graffe al posto dei tag e nei testi: tag <b>{start}</b>, "
+                    "<b>{m}_Start</b>, etichetta «Motore <b>{nome}</b>». La macro che apre la pop-up passa i valori.")
+        else:
+            text = ""
+        self.params_label.setText(f"<span style='color:#8a949e'>{text}</span>")
+        self.params_label.setVisible(bool(text))
 
     def _apply_preset(self, index: int) -> None:
         size = self.preset_combo.itemData(index)
@@ -1396,13 +1429,13 @@ class PageDialog(QDialog):
         if self.scale_default.isChecked() or scale == self.canvas.scale:
             scale = None  # segue il predefinito del progetto
         values = (title, color or None, self.image_edit.text() or None, self.fit_combo.currentText(), width, height, scale,
-                  self.open_combo.currentData() or None, self.close_combo.currentData() or None)
+                  self.open_combo.currentData() or None, self.close_combo.currentData() or None, self.popup_check.isChecked())
         page = self.page
         current = (page.title, page.background, page.background_image, page.background_fit, page.width, page.height, page.scale,
-                   page.on_open, page.on_close)
+                   page.on_open, page.on_close, page.popup)
         changed = changed or values != current
         (page.title, page.background, page.background_image, page.background_fit, page.width, page.height, page.scale,
-         page.on_open, page.on_close) = values
+         page.on_open, page.on_close, page.popup) = values
         return changed
 
     def accept(self) -> None:
