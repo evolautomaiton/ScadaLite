@@ -37,6 +37,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 tag_logger = ["*.sql"]
+hmi = ["legal/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

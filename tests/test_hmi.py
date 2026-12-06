@@ -1394,3 +1394,39 @@ def test_shape_editors(registry, tmp_path):
     built = dialog.build_spec()
     assert built.props["anim"] == {"fill": {"tag": "Tank_Level", "min": 0, "max": 100, "direction": "up", "color": "#3fa7ff"}}
     assert "anim" not in PropertiesDialog(spec, registry, {"r"}, (960, 560), base_dir=tmp_path).build_spec().props
+
+
+# ---- finestra Info ------------------------------------------------------------
+def test_about_dialog_and_info_menu(bus, registry, tmp_path, monkeypatch):
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtWidgets import QPushButton
+
+    from hmi import about
+
+    dialog = about.AboutDialog(tab="eula")
+    assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == ["Informazioni", "Sistema", "Licenza", "EULA"]
+    assert dialog.tabs.currentIndex() == 3
+    text = dialog.info_label.text()
+    assert "Frederic Alfano" in text and "Evol Automation Italia" in text and "mailto:evolautomatio@libero.it" in text
+    assert about.version() in text and about.version() != "sviluppo"
+    assert "scada-lite: " in dialog.system_text and "python-can: " in dialog.system_text
+    assert "EULA" in about.legal_text("eula") and "Licenza" in about.legal_text("licenza")
+    assert "mancante" in about.legal_text("inesistente")
+    assert about.AboutDialog(tab="boh").tabs.currentIndex() == 0
+    dialog.tabs.setCurrentIndex(1)
+    dialog.tabs.currentWidget().findChild(QPushButton).click()
+    assert QGuiApplication.clipboard().text() == dialog.system_text
+
+    project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
+    project.path = tmp_path / "p.json"
+    window = MainWindow(bus, registry, project)
+    menus = {a.text().replace("&", ""): a.menu() for a in window.menuBar().actions()}
+    assert list(menus)[-1] == "Info"
+    items = [a.text().replace("&", "") for a in menus["Info"].actions() if a.text()]
+    assert items == ["Informazioni su scada-lite…", "Sistema…", "Licenza…", "EULA…"]
+    opened = []
+    monkeypatch.setattr(about.AboutDialog, "exec", lambda self: opened.append(self.tabs.currentIndex()))
+    for action in menus["Info"].actions():
+        if action.text():
+            action.trigger()
+    assert opened == [0, 1, 2, 3]

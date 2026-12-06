@@ -459,6 +459,9 @@ con un badge `!`; il tooltip ne spiega il motivo.
   che implementa `build()` e `on_value()`; poi importarla in `hmi/widgets/__init__.py`.
   Per palette e dialogo proprietà dichiarare `display_name`, `default_size`, `tag_kind`
   (`any`/`bool`/`numeric`), `needs_writable` e `props_schema` (tuple di `PropDef`).
+- **Info, licenza ed EULA**: il menu *Info* dell'HMI (F1) mostra versione, autore, contatti,
+  ambiente (versioni delle librerie, copiabili per l'assistenza), licenza ed EULA. I testi sono in
+  `src/hmi/legal/licenza.txt` ed `eula.txt`; autore e contatti in `src/hmi/about.py`.
 - **Nuova politica di logging**: sottoclasse di `LogPolicy` più una voce in `POLICY_TYPES`.
 - **Nuova colonna nella tabella tag**: nessuna modifica al codice, si legge da `tag.extra`.
 - **Schema DB**: aggiungere una `Migration` in coda a `MIGRATIONS` e aggiornare `sql/bootstrap.sql`
@@ -481,7 +484,7 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 232 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 233 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 

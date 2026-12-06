@@ -594,7 +594,19 @@ class MainWindow(QMainWindow):
             self.page_right_action,
             self.delete_page_action,
         )
+
+        info_menu = self.menuBar().addMenu("&Info")
+        self._add_action(info_menu, "&Informazioni su scada-lite…", QKeySequence("F1"), lambda: self.show_about("info"))
+        self._add_action(info_menu, "&Sistema…", QKeySequence(), lambda: self.show_about("sistema"))
+        info_menu.addSeparator()
+        self._add_action(info_menu, "&Licenza…", QKeySequence(), lambda: self.show_about("licenza"))
+        self._add_action(info_menu, "&EULA…", QKeySequence(), lambda: self.show_about("eula"))
         self._update_edit_actions()
+
+    def show_about(self, tab: str = "info") -> None:
+        from .about import AboutDialog
+
+        AboutDialog(self, tab).exec()
 
     def _build_toolbar(self) -> None:
         """Comandi di modifica a portata di click; visibile solo in modalità modifica."""
