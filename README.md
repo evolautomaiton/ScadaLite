@@ -1,7 +1,7 @@
 # scada-lite
 
 Framework SCADA leggero e modulare in Python: **daemon** verso PLC Siemens S7-1500 (OPC UA),
-Rockwell/Allen-Bradley (EtherNet/IP), Omron (FINS) e Modbus TCP/RTU,
+Rockwell/Allen-Bradley (EtherNet/IP), Omron (FINS), Modbus TCP/RTU, CAN bus e CANopen,
 **logger storico su MariaDB** e **HMI configurabile** PySide6. I tre sottosistemi sono
 indipendenti e comunicano solo attraverso l'interfaccia `TagSource`.
 
@@ -142,7 +142,7 @@ d'ambiente: `PLC_ENDPOINT`, `PLC2_ENDPOINT`, `PLC_USER`, `PLC_PASSWORD`, `DB_HOS
 
 ### Connessioni (`connections.yaml`)
 
-Una voce per PLC (o driver), con `name`, `driver` (`opcua`, `rockwell`, `omron`, `modbus_tcp`, `modbus_rtu`, `mock`), `description` e le
+Una voce per PLC (o driver), con `name`, `driver` (`opcua`, `rockwell`, `omron`, `modbus_tcp`, `modbus_rtu`, `can`, `canopen`, `mock`), `description` e le
 impostazioni del driver: per OPC UA `endpoint`, `poll_ms` (intervallo di aggiornamento della
 connessione), `username`, `password`, `timeout_s`, `security_policy`. Ciò che non è indicato
 viene dalla sezione `opcua` di `plant.yaml` (certificati, riconnessione...). Ogni connessione ha
@@ -223,6 +223,36 @@ scambiate (molto diffuso), `BADC`, `DCBA`. Le letture di registri vicini sono un
 registri, buchi fino a `max_gap`); se un blocco unito copre indirizzi che il dispositivo rifiuta
 (eccezione 02) i suoi tag vengono letti uno per uno. Su seriale un dispositivo muto rende BAD solo
 i suoi tag; su TCP l'assenza totale di risposte riapre la connessione.
+
+#### CAN bus e CANopen
+
+L'accesso al bus usa [python-can](https://python-can.readthedocs.io) (già tra le dipendenze):
+`interface` (`socketcan`, `pcan`, `kvaser`, `ixxat`, `vector`, `slcan`, …), `channel`
+(`can0`, `PCAN_USBBUS1`, …), `bitrate`. Su Windows serve il driver dell'adattatore (es. PEAK).
+
+Driver `can` (frame grezzi, J1939 e protocolli proprietari): `0x181:0` = byte 0 del frame 0x181,
+`0x181:2.3` = bit 3 del byte 2, `0x18FF50E5:0` = ID esteso (automatico sopra 0x7FF), `0x300:0[8]`
+= stringa. I byte usati seguono il tipo del tag; `byte_order` little (Intel) o big (Motorola).
+I tag si aggiornano appena arriva il frame; con `rx_timeout_ms` diventano BAD se il frame smette
+di arrivare. Scrivere un tag invia il frame con quell'ID (lungo fino all'ultimo byte usato dai tag,
+gli altri byte restano quelli già scritti); con `tx_cycle_ms` i frame scritti sono rinviati
+periodicamente.
+
+Driver `canopen` (SDO, PDO, NMT e heartbeat implementati qui):
+
+| Indirizzo | Significato |
+|---|---|
+| `6041:00` | oggetto 0x6041 sotto-indice 0 del nodo della connessione (SDO, letto a polling) |
+| `5/6064:00` | stesso, sul nodo 5 |
+| `6041:00.3` | bit 3 dell'oggetto (scrittura con lettura-modifica-scrittura) |
+| `1008:00[16]` | stringa (SDO segmentato) |
+| `0x185:0`, `PDO:0x185:2.3` | dati di un PDO / frame (sempre con `0x` o `PDO:`) |
+| `HB`, `5/HB` | stato NMT dall'heartbeat (numero, o testo con un tag String); BAD dopo 3 s senza heartbeat |
+
+Impostazioni: `node_id` (nodo predefinito degli SDO), `nmt_start` (`no`/`nodo`/`tutti`: porta
+in operational alla connessione), `sync_ms` (produce il SYNC se non c'è già un master),
+`rx_timeout_ms`, `tx_cycle_ms`. Il tipo del tag deve corrispondere a quello dell'oggetto
+(es. `UInt` per un UNSIGNED16): le scritture SDO inviano esattamente quei byte.
 
 Tutti questi driver leggono a polling solo i tag in uso (per gruppi di `poll_ms`), notificano solo le
 variazioni, rileggono subito un tag appena scritto e si riconnettono con backoff esponenziale; un
@@ -427,15 +457,16 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 223 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 228 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
 I test OPC UA avviano un server asyncua in-process e verificano lettura, scrittura, protezione
 dei tag non scrivibili, subscription, tag inesistenti e riconnessione dopo il riavvio del server.
 Il driver Omron è provato contro un PLC FINS simulato (UDP e TCP); il driver Rockwell con una
-pycomm3 finta; Modbus contro un dispositivo simulato (TCP, RTU su TCP e una pyserial finta).
-Nessuno è ancora stato provato su hardware reale.
+pycomm3 finta; Modbus contro un dispositivo simulato (TCP, RTU su TCP e una pyserial finta);
+CAN e CANopen su un bus simulato con un nodo CANopen (SDO accelerati e segmentati, PDO,
+heartbeat, NMT, SYNC). Nessuno è ancora stato provato su hardware reale.
 
 ## Limiti dell'MVP
 
@@ -445,8 +476,9 @@ Nessuno è ancora stato provato su hardware reale.
 - L'editor non ha annulla/ripristina né selezione multipla.
 - Gli allarmi sono valutati dall'HMI e lo storico allarmi vale per la sessione: non sono ancora
   registrati su DB dal daemon, né riconosciuti in modo condiviso tra più postazioni.
-- Driver disponibili: OPC UA, Rockwell EtherNet/IP, Omron FINS, Modbus TCP/RTU e simulato.
-  Modbus ASCII non è supportato. Per Omron NJ/NX l'accesso per nome di variabile
+- Driver disponibili: OPC UA, Rockwell EtherNet/IP, Omron FINS, Modbus TCP/RTU, CAN, CANopen e
+  simulato. CANopen non legge file EDS né configura la mappatura dei PDO (si fa con il tool del
+  costruttore); Modbus ASCII non è supportato. Per Omron NJ/NX l'accesso per nome di variabile
   (CIP) non c'è ancora: si usano le variabili mappate in memoria. Nell'editor dei tag non c'è
   ancora la navigazione dello spazio dei nomi OPC UA del PLC (gli indirizzi si scrivono, si compongono con `S7…` o si
   importano da Excel); le modifiche multiple si fanno con esporta → Excel → importa.

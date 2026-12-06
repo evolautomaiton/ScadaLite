@@ -76,6 +76,8 @@ class DriverInfo:
         return func(address)
 
 
+CAN_INTERFACES = ("socketcan", "pcan", "kvaser", "ixxat", "vector", "slcan", "serial", "gs_usb", "usb2can", "virtual")
+
 DRIVERS: dict[str, DriverInfo] = {
     "opcua": DriverInfo(
         "opcua",
@@ -179,6 +181,45 @@ DRIVERS: dict[str, DriverInfo] = {
         "HR100",
         "plc_daemon.modbus:probe_connection",
     ),
+    "can": DriverInfo(
+        "can",
+        "CAN bus (frame grezzi: J1939, protocolli proprietari)",
+        "ID del frame:byte, es. 0x181:0, 0x181:2.3 (bit 3 del byte 2), 0x18FF50E5:0 (ID esteso), 0x300:0[8] (stringa);"
+        " i byte usati seguono il tipo del tag",
+        (
+            DriverField("interface", "Interfaccia", "choice", "socketcan", "adattatore CAN (python-can)", CAN_INTERFACES),
+            DriverField("channel", "Canale", "str", None, "es. can0 (socketcan), PCAN_USBBUS1 (pcan), 0 (kvaser), COM5 (slcan)"),
+            DriverField("bitrate", "Bitrate", "choice", "250000", "bit/s", ("10000", "20000", "50000", "100000", "125000", "250000", "500000", "800000", "1000000")),
+            DriverField("byte_order", "Ordine byte", "choice", "little", "little = Intel (comune), big = Motorola", ("little", "big")),
+            DriverField("rx_timeout_ms", "Timeout ricezione [ms]", "int", 0, "frame non ricevuto da più di… = tag BAD (0 = nessun controllo)"),
+            DriverField("tx_cycle_ms", "Invio ciclico [ms]", "int", 0, "rinvia periodicamente i frame scritti (0 = solo alla scrittura)"),
+            DriverField("poll_ms", "Controllo [ms]", "int", 500, "intervallo di controllo dei timeout"),
+        ),
+        "plc_daemon.canbus:validate_address",
+        "0x181:0",
+        "plc_daemon.canbus:probe_connection",
+    ),
+    "canopen": DriverInfo(
+        "canopen",
+        "CANopen (SDO, PDO, NMT, heartbeat)",
+        "oggetto SDO indice:sotto-indice in esadecimale, es. 6041:00, 5/6064:00 (nodo 5), 6041:00.3 (bit), 1008:00[16];"
+        " PDO/frame 0x185:0, 0x185:2.3; HB o 5/HB = stato NMT dall'heartbeat",
+        (
+            DriverField("interface", "Interfaccia", "choice", "socketcan", "adattatore CAN (python-can)", CAN_INTERFACES),
+            DriverField("channel", "Canale", "str", None, "es. can0 (socketcan), PCAN_USBBUS1 (pcan), 0 (kvaser), COM5 (slcan)"),
+            DriverField("bitrate", "Bitrate", "choice", "250000", "bit/s", ("10000", "20000", "50000", "100000", "125000", "250000", "500000", "800000", "1000000")),
+            DriverField("node_id", "Nodo", "int", 1, "nodo CANopen predefinito per gli SDO (1-127)"),
+            DriverField("nmt_start", "Avvio NMT", "choice", "no", "porta in operational il nodo o tutti i nodi alla connessione", ("no", "nodo", "tutti")),
+            DriverField("sync_ms", "SYNC [ms]", "int", 0, "invia il SYNC ogni… (0 = non inviato: c'è già un master)"),
+            DriverField("rx_timeout_ms", "Timeout PDO [ms]", "int", 0, "PDO non ricevuto da più di… = tag BAD (0 = nessun controllo)"),
+            DriverField("tx_cycle_ms", "Invio ciclico [ms]", "int", 0, "rinvia periodicamente i PDO scritti (0 = solo alla scrittura)"),
+            DriverField("poll_ms", "Polling SDO [ms]", "int", 500, "intervallo di lettura degli oggetti SDO"),
+            DriverField("timeout_s", "Timeout SDO [s]", "float", 1.0),
+        ),
+        "plc_daemon.canbus:validate_canopen_address",
+        "6041:00",
+        "plc_daemon.canbus:probe_canopen",
+    ),
     "mock": DriverInfo(
         "mock",
         "Simulato (senza PLC)",
@@ -243,6 +284,8 @@ def check_connections(specs: list[ConnectionSpec]) -> list[str]:
             problems.append(f"{spec.name}: manca l'indirizzo IP del PLC")
         elif spec.driver == "modbus_rtu" and not spec.settings.get("port"):
             problems.append(f"{spec.name}: manca la porta seriale")
+        elif spec.driver in ("can", "canopen") and not spec.settings.get("interface"):
+            problems.append(f"{spec.name}: manca l'interfaccia CAN")
         poll = spec.settings.get("poll_ms")
         if poll not in (None, ""):
             try:

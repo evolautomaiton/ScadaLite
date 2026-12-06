@@ -66,6 +66,8 @@ _CONNECTION_FACTORIES: dict[str, Union[str, ConnectionFactory]] = {
     "omron": "plc_daemon.omron:OmronFinsTagSource.from_connection",
     "modbus_tcp": "plc_daemon.modbus:ModbusTagSource.from_connection",
     "modbus_rtu": "plc_daemon.modbus:ModbusTagSource.from_connection",
+    "can": "plc_daemon.canbus:CanTagSource.from_connection",
+    "canopen": "plc_daemon.canbus:CanOpenTagSource.from_connection",
 }
 
 

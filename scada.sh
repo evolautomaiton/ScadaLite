@@ -74,6 +74,8 @@ for spec in load_connections(config):
     elif spec.driver == "modbus_rtu":
         port = str(s.get("port", ""))
         print("Modbus-RTU", spec.name, port[6:] if port.lower().startswith("tcp://") else f"serial:{port}")
+    elif spec.driver in ("can", "canopen"):
+        print("CANopen" if spec.driver == "canopen" else "CAN", spec.name, f"bus:{s.get('interface', '')}:{s.get('channel', '')}")
 PYEOF
 }
 
@@ -175,8 +177,8 @@ cmd_status() {
     local kind name hp
     while read -r kind name hp; do
         [[ -z "$name" ]] && continue
-        if [[ "$kind" == Omron-UDP ]]; then
-            echo "  ${kind/-/ }  $name ($hp) verificare con «Prova connessione» nell'editor"
+        if [[ "$kind" == Omron-UDP || "$hp" == bus:* ]]; then
+            echo "  ${kind/-/ }  $name (${hp#bus:}) verificare con «Prova connessione» nell'editor"
         elif [[ "$hp" == serial:* ]]; then
             if [[ -e "${hp#serial:}" ]]; then echo "  ${kind/-/ }  $name (${hp#serial:}) porta presente"; else echo "  ${kind/-/ }  $name (${hp#serial:}) ${RED}porta assente${RESET}"; fi
         elif port_open "${hp%%:*}" "${hp##*:}"; then

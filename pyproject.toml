@@ -5,13 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "scada-lite"
 version = "0.1.0"
-description = "Framework SCADA leggero: daemon OPC UA / Rockwell / Omron / Modbus, logger su MariaDB, HMI configurabile PySide6"
+description = "Framework SCADA leggero: daemon OPC UA / Rockwell / Omron / Modbus / CANopen, logger su MariaDB, HMI configurabile PySide6"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "asyncua>=2.0",
     "pycomm3>=1.2",       # driver Rockwell EtherNet/IP
     "pyserial>=3.5",      # Modbus RTU su seriale
+    "python-can>=4.3",    # driver CAN / CANopen
     "aiomysql>=0.2",
     "pandas>=2.0",
     "openpyxl>=3.1",
