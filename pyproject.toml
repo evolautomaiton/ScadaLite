@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,10 @@ name = "scada-lite"
 version = "0.1.0"
 description = "Framework SCADA leggero: daemon OPC UA / Rockwell / Omron / Modbus / CANopen, logger su MariaDB, HMI configurabile PySide6"
 readme = "README.md"
+license = "LicenseRef-Proprietary"
+license-files = ["LICENSE", "src/hmi/legal/*.txt"]
+authors = [{ name = "Frederic Alfano", email = "evolautomatio@libero.it" }]
+classifiers = ["Private :: Do Not Upload"]   # pip/twine rifiutano la pubblicazione su PyPI
 requires-python = ">=3.11"
 dependencies = [
     "asyncua>=2.0",

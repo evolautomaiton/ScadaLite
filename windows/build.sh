@@ -9,7 +9,7 @@
 #   --no-zip       non crea lo .zip accanto alla cartella
 #   --config DIR   configurazione da includere (default: config, cioè quella attuale)
 #
-# Contenuto: installa.bat, scada.bat, disinstalla.bat, LEGGIMI.txt, tools\, config\, sql\,
+# Contenuto: installa.bat, scada.bat, disinstalla.bat, LEGGIMI.txt, LICENZA.txt, EULA.txt, tools\, config\, sql\,
 # pacchetti\ (scada-lite + dipendenze per Windows 64 bit, Python 3.12), python\ (installer).
 
 set -euo pipefail
@@ -59,6 +59,8 @@ for f in installa.bat scada.bat disinstalla.bat; do
     to_windows "$HERE/$f" "$OUT/$f"
 done
 to_windows "$HERE/LEGGIMI.txt" "$OUT/LEGGIMI.txt" bom
+to_windows "$ROOT/src/hmi/legal/licenza.txt" "$OUT/LICENZA.txt" bom
+to_windows "$ROOT/src/hmi/legal/eula.txt" "$OUT/EULA.txt" bom
 for f in "$HERE"/tools/*.ps1; do to_windows "$f" "$OUT/tools/$(basename "$f")" bom; done
 cp "$HERE"/tools/*.py "$OUT/tools/"
 cp "$ROOT"/sql/*.sql "$OUT/sql/"

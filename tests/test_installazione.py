@@ -46,3 +46,11 @@ def test_scada_sh_loads_env_file(tmp_path):
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True,
                             env={**os.environ, "F": "esistente"})
     assert result.stdout.strip() == "[1][due parole][x][x=y][tre][esistente]"
+
+
+def test_legal_texts_are_complete():
+    for name in ("licenza", "eula"):
+        text = (ROOT / f"src/hmi/legal/{name}.txt").read_text(encoding="utf-8")
+        assert "[da completare]" not in text
+        assert "Frederic Alfano" in text and "Evol Automation s.r.l.s." in text and "IT04117500712" in text
+        assert "Foro di Foggia" in text and "via Manfredonia, 15 - 71121 Foggia" in text

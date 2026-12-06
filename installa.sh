@@ -280,7 +280,7 @@ if [[ -n "$download_dir" ]]; then
     step "Pacchetti per l'installazione senza Internet"
     base="$PY"; [[ -x "$base" ]] || base="$(find_python)" || fail "serve Python $MIN_PYTHON o più recente"
     mkdir -p "$download_dir"
-    "$base" -m pip download --disable-pip-version-check -q -d "$download_dir" "$ROOT[hmi]" pip "setuptools>=68" wheel \
+    "$base" -m pip download --disable-pip-version-check -q -d "$download_dir" "$ROOT[hmi]" pip "setuptools>=77" wheel \
         || fail "scaricamento non riuscito"
     find "$download_dir" -maxdepth 1 -name 'scada_lite-*' -delete   # scada-lite si installa dai sorgenti
     ok "$(ls "$download_dir" | wc -l) pacchetti in $download_dir per Python $(python_version "$base") $(uname -m)"

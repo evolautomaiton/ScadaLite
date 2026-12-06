@@ -1410,7 +1410,11 @@ def test_about_dialog_and_info_menu(bus, registry, tmp_path, monkeypatch):
     assert "Frederic Alfano" in text and "Evol Automation Italia" in text and "mailto:evolautomatio@libero.it" in text
     assert about.version() in text and about.version() != "sviluppo"
     assert "scada-lite: " in dialog.system_text and "python-can: " in dialog.system_text
-    assert "EULA" in about.legal_text("eula") and "Licenza" in about.legal_text("licenza")
+    assert "EULA" in about.legal_text("eula") and "LICENZA D'USO COMMERCIALE" in about.legal_text("licenza")
+    for name in ("eula", "licenza"):
+        text_ = about.legal_text(name)
+        assert "Frederic Alfano" in text_ and "evolautomatio@libero.it" in text_ and "in preparazione" not in text_
+    assert "Tutti i diritti riservati" in text
     assert "mancante" in about.legal_text("inesistente")
     assert about.AboutDialog(tab="boh").tabs.currentIndex() == 0
     dialog.tabs.setCurrentIndex(1)

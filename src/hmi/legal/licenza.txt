@@ -1,3 +1,205 @@
-Licenza di scada-lite
+LICENZA D'USO COMMERCIALE DEL SOFTWARE scada-lite
+Versione 1.0 - 6 dicembre 2026
 
-Testo della licenza in preparazione.
+Copyright (c) 2026 Frederic Alfano. Tutti i diritti riservati.
+
+Titolare dei diritti: Frederic Alfano - Evol Automation s.r.l.s.
+Sede: via Manfredonia, 15 - 71121 Foggia (FG) - Italia
+Partita IVA (VAT): IT04117500712
+Contatti: Evol Automation Italia - evolautomatio@libero.it
+
+
+1. OGGETTO E TITOLARITÀ
+
+1.1 La presente licenza disciplina l'uso del software "scada-lite" (il "Software"), comprensivo
+    di programmi eseguibili e sorgenti, librerie proprie, script di installazione e avvio, file di
+    configurazione di esempio, documentazione ed eventuali aggiornamenti forniti dal Titolare.
+1.2 Il Software è un'opera dell'ingegno protetta dalla legge 22 aprile 1941 n. 633 (legge sul
+    diritto d'autore) e dalle convenzioni internazionali. Tutti i diritti di proprietà
+    intellettuale e industriale sul Software appartengono esclusivamente a Frederic Alfano
+    (il "Titolare").
+1.3 Il Software è concesso in licenza, non venduto. Nessun diritto è trasferito al
+    Licenziatario oltre a quelli espressamente indicati in questa licenza.
+
+
+2. DEFINIZIONI
+
+"Licenziatario": la persona fisica o giuridica che ha acquistato la licenza dal Titolare o da un
+    rivenditore autorizzato, e che accetta questi termini.
+"Ordine": il documento (offerta accettata, contratto, ordine, fattura) che indica il numero e il
+    tipo di licenze acquistate, il corrispettivo e gli eventuali servizi inclusi.
+"Installazione": una copia del Software installata su un elaboratore (fisico o virtuale).
+"Impianto": la macchina, linea o stabilimento indicato nell'Ordine per cui il Software è concesso.
+"Dati del Licenziatario": configurazioni, tabelle tag, pagine HMI, macro, immagini e dati
+    acquisiti o registrati creati dal Licenziatario con il Software.
+"Componenti di terze parti": le librerie e i programmi di altri autori distribuiti con il
+    Software o da esso utilizzati, elencati al punto 12.
+
+
+3. CONCESSIONE DELLA LICENZA
+
+3.1 Previo pagamento del corrispettivo, il Titolare concede al Licenziatario una licenza non
+    esclusiva, non trasferibile e non sublicenziabile per installare e usare il Software, in
+    forma eseguibile, per il numero di Installazioni e per gli Impianti indicati nell'Ordine,
+    esclusivamente per le proprie esigenze interne di supervisione, controllo e registrazione dati.
+3.2 In mancanza di indicazioni nell'Ordine, la licenza vale per una (1) Installazione su un (1)
+    Impianto.
+3.3 La licenza è a tempo indeterminato, salvo che l'Ordine preveda una durata (abbonamento):
+    in tal caso cessa alla scadenza se non rinnovata.
+3.4 Il Licenziatario può modificare i file di configurazione e creare i Dati del Licenziatario
+    con gli strumenti previsti dal Software (editor HMI, tabella tag, connessioni, macro).
+3.5 Un integratore di sistemi può installare e configurare il Software presso un proprio cliente
+    finale solo se questi è titolare di una licenza valida o se l'Ordine lo prevede espressamente.
+
+
+4. LIMITAZIONI
+
+4.1 Salvo quanto espressamente consentito da questa licenza o da norme di legge inderogabili,
+    il Licenziatario non può:
+    a) copiare il Software, salvo una copia di riserva (art. 64-ter, comma 2, L. 633/1941) e le
+       copie strettamente necessarie al funzionamento delle Installazioni autorizzate;
+    b) modificare, tradurre, adattare il Software o crearne opere derivate, salvo quanto
+       previsto al punto 3.4 e dall'art. 64-ter, comma 1, L. 633/1941 (correzione degli errori);
+    c) decompilare o disassemblare il Software, salvo nei limiti e alle condizioni dell'art.
+       64-quater L. 633/1941 (interoperabilità), che restano comunque salvi;
+    d) distribuire, vendere, concedere in noleggio, in prestito, in sublicenza o comunque mettere
+       a disposizione di terzi il Software, anche come servizio in rete, senza il consenso scritto
+       del Titolare;
+    e) usare il Software su un numero di Installazioni o di Impianti superiore a quello
+       acquistato;
+    f) rimuovere o alterare le indicazioni di copyright, i marchi e gli avvisi di licenza,
+       compresi quelli visibili nel menu Info dell'HMI;
+    g) eludere eventuali misure tecniche di protezione o di gestione delle licenze.
+4.2 Le limitazioni del punto 4.1 non si applicano ai Componenti di terze parti, che restano
+    disciplinati dalle rispettive licenze (punto 12): nessuna clausola di questa licenza limita i
+    diritti che quelle licenze riconoscono al Licenziatario.
+
+
+5. CORRISPETTIVO
+
+5.1 Il corrispettivo della licenza e degli eventuali servizi è quello indicato nell'Ordine, con le
+    modalità e i termini di pagamento ivi previsti.
+5.2 In caso di mancato pagamento nei termini, il Titolare può sospendere aggiornamenti e
+    assistenza e, previa diffida ad adempiere di quindici (15) giorni, risolvere la licenza.
+
+
+6. DATI DEL LICENZIATARIO E RISERVATEZZA
+
+6.1 I Dati del Licenziatario restano di sua esclusiva proprietà. Il Software funziona sui sistemi
+    del Licenziatario e non trasmette dati al Titolare né a terzi.
+6.2 Il Licenziatario è responsabile del salvataggio periodico dei propri dati e del database.
+6.3 Le parti mantengono riservate le informazioni tecniche e commerciali dell'altra parte di cui
+    vengano a conoscenza, anche dopo la cessazione della licenza. Il Licenziatario non divulga a
+    terzi il codice sorgente del Software eventualmente ricevuto.
+
+
+7. AGGIORNAMENTI E ASSISTENZA
+
+7.1 Aggiornamenti, nuove versioni, assistenza tecnica, configurazione e formazione sono inclusi
+    solo se e nella misura prevista dall'Ordine o da un contratto di assistenza separato.
+7.2 Gli aggiornamenti forniti sono disciplinati da questa licenza, salvo che siano accompagnati
+    da termini diversi.
+
+
+8. GARANZIA LIMITATA
+
+8.1 Il Titolare garantisce per dodici (12) mesi dalla consegna che il Software, usato secondo la
+    documentazione e sui sistemi supportati, svolge in modo sostanziale le funzioni descritte.
+8.2 In caso di difetto segnalato per iscritto entro tale periodo, il Titolare, a sua scelta,
+    corregge il difetto, fornisce una soluzione alternativa o, se ciò non è possibile in tempi
+    ragionevoli, restituisce il corrispettivo pagato per la licenza difettosa, che cessa.
+    Questi sono gli unici rimedi del Licenziatario per i difetti del Software.
+8.3 Fuori da quanto previsto al punto 8.1, e nei limiti consentiti dalla legge, il Software è
+    fornito "così com'è". Il Titolare non garantisce che il Software sia privo di errori, che
+    funzioni senza interruzioni, né che sia compatibile con qualsiasi PLC, dispositivo, rete o
+    sistema operativo.
+8.4 La garanzia non copre difetti dovuti a modifiche non autorizzate, uso improprio, guasti
+    dell'hardware, della rete o dei PLC, configurazioni errate, Componenti di terze parti o
+    interventi di soggetti non autorizzati dal Titolare.
+
+
+9. SICUREZZA DELL'IMPIANTO
+
+9.1 Il Software è uno strumento di supervisione e di acquisizione dati. NON è un sistema di
+    sicurezza e non è certificato per funzioni di sicurezza (ad esempio secondo IEC 61508,
+    IEC 62061 o ISO 13849): non deve essere usato come unico mezzo per proteggere persone, beni o
+    ambiente.
+9.2 Arresti di emergenza, interblocchi, protezioni e logiche di sicurezza devono essere
+    realizzati nel PLC o in dispositivi di sicurezza dedicati, in modo da funzionare anche se il
+    Software, l'elaboratore o la rete non sono disponibili.
+9.3 Il Licenziatario è responsabile della progettazione, della verifica e del collaudo delle
+    configurazioni, dei comandi inviati ai PLC (scritture di tag, macro, pulsanti) e della loro
+    conformità alle norme applicabili, nonché della sicurezza informatica della rete d'impianto.
+
+
+10. LIMITAZIONE DI RESPONSABILITÀ
+
+10.1 Salvo i casi di dolo o colpa grave (art. 1229 c.c.) e i danni alla persona, il Titolare non
+     risponde di danni indiretti o consequenziali, tra cui fermo impianto, mancata produzione,
+     perdita di profitto, perdita o alterazione di dati, danni a macchine, prodotti o materiali
+     derivanti dall'uso o dal mancato uso del Software.
+10.2 Negli stessi limiti, la responsabilità complessiva del Titolare per qualsiasi causa
+     connessa alla licenza non supera il corrispettivo effettivamente pagato dal Licenziatario
+     per la licenza nei dodici (12) mesi precedenti l'evento.
+10.3 Se il Licenziatario è un consumatore, restano salvi i diritti riconosciutigli dal Codice del
+     Consumo (D.Lgs. 206/2005), che le clausole di questa licenza non limitano.
+
+
+11. DURATA E CESSAZIONE
+
+11.1 La licenza decorre dall'accettazione o dalla prima installazione del Software.
+11.2 Il Titolare può risolvere la licenza ai sensi dell'art. 1456 c.c., mediante comunicazione
+     scritta, in caso di violazione dei punti 3, 4, 5.2 o 6.3.
+11.3 Alla cessazione il Licenziatario cessa di usare il Software e ne elimina tutte le copie,
+     conservando i Dati del Licenziatario. I punti 1, 6, 9, 10, 12 e 13 restano validi anche dopo
+     la cessazione.
+
+
+12. COMPONENTI DI TERZE PARTI
+
+12.1 Il Software usa librerie di altri autori, ciascuna soggetta alla propria licenza, il cui
+     testo completo è installato insieme alla libreria (cartella "*.dist-info" o "licenses" di
+     ciascun pacchetto nell'ambiente .venv) ed è disponibile agli indirizzi indicati. Il
+     Titolare non rivendica diritti su tali componenti.
+
+     - Python: PSF License - https://www.python.org
+     - Qt / PySide6, shiboken6: LGPL-3.0 - https://www.qt.io, https://pypi.org/project/PySide6
+     - asyncua (OPC UA): LGPL-3.0 o successiva - https://github.com/FreeOpcUa/opcua-asyncio
+     - python-can (CAN, CANopen): LGPL-3.0 - https://github.com/hardbyte/python-can
+     - pycomm3 (EtherNet/IP): MIT - https://github.com/ottowayi/pycomm3
+     - pyserial: BSD-3-Clause - https://github.com/pyserial/pyserial
+     - aiomysql, PyMySQL: MIT - https://github.com/aio-libs/aiomysql
+     - pandas: BSD-3-Clause - https://pandas.pydata.org
+     - numpy: BSD-3-Clause e altre licenze permissive - https://numpy.org
+     - openpyxl, et_xmlfile: MIT - https://openpyxl.readthedocs.io
+     - PyYAML: MIT - https://pyyaml.org
+     - loguru: MIT - https://github.com/Delgan/loguru
+     - cryptography: Apache-2.0 o BSD-3-Clause - https://cryptography.io
+     - altre dipendenze indirette: MIT, BSD, Apache-2.0, PSF (vedere la licenza di ciascuna)
+
+12.2 Librerie LGPL (Qt/PySide6, asyncua, python-can). Il Software usa queste librerie, senza
+     modificarle, come pacchetti separati caricati all'avvio. Il Licenziatario ha il diritto di
+     sostituirle con versioni modificate o aggiornate compatibili (ad esempio reinstallando il
+     pacchetto nell'ambiente .venv), di modificarle per proprio uso e di effettuare il reverse
+     engineering necessario per il debug di tali modifiche. Il codice sorgente delle versioni
+     usate è disponibile ai siti indicati e, su richiesta scritta entro tre anni dalla consegna,
+     è fornito dal Titolare al solo costo del supporto. I testi della GNU LGPL e della GNU GPL
+     sono disponibili su https://www.gnu.org/licenses/.
+
+
+13. DISPOSIZIONI FINALI
+
+13.1 La presente licenza, insieme all'Ordine e all'EULA, costituisce l'intero accordo tra le
+     parti sul Software. In caso di contrasto prevale l'Ordine, poi la presente licenza, poi l'EULA.
+13.2 Eventuali modifiche sono valide solo se concordate per iscritto.
+13.3 L'invalidità di una clausola non comporta l'invalidità delle altre.
+13.4 La licenza è regolata dalla legge italiana. Per ogni controversia è competente in via
+     esclusiva il Foro di Foggia (Italia), salvo il foro inderogabile del consumatore.
+13.5 Ai sensi degli artt. 1341 e 1342 c.c. il Licenziatario dichiara di approvare
+     specificamente i seguenti punti: 3 (limiti della licenza), 4 (limitazioni), 5.2
+     (sospensione e risoluzione per mancato pagamento), 8 (garanzia limitata), 9 (sicurezza
+     dell'impianto), 10 (limitazione di responsabilità), 11.2 (clausola risolutiva espressa),
+     13.4 (legge applicabile e foro competente).
+
+
+Per informazioni sulle licenze: Evol Automation Italia - evolautomatio@libero.it

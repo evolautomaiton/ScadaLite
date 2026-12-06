@@ -1,3 +1,82 @@
-Contratto di licenza con l'utente finale (EULA) di scada-lite
+CONTRATTO DI LICENZA CON L'UTENTE FINALE (EULA) - scada-lite
+Versione 1.0 - 6 dicembre 2026
 
-Testo dell'EULA in preparazione.
+Copyright (c) 2026 Frederic Alfano. Tutti i diritti riservati.
+Titolare: Frederic Alfano - Evol Automation s.r.l.s.
+Sede: via Manfredonia, 15 - 71121 Foggia (FG) - Italia - Partita IVA (VAT): IT04117500712
+Contatti: Evol Automation Italia - evolautomatio@libero.it
+
+LEGGERE ATTENTAMENTE PRIMA DI INSTALLARE O USARE IL SOFTWARE.
+Installando, copiando o usando il software scada-lite (il "Software") l'utente (l'"Utente")
+dichiara di aver letto e di accettare il presente contratto e la Licenza d'uso commerciale
+(scheda "Licenza" del menu Info), di cui questo contratto è parte. Chi installa o usa il Software
+per conto di un'azienda o di un ente dichiara di essere autorizzato ad accettare per suo conto.
+Se non si accettano questi termini, non installare né usare il Software.
+
+
+1. LICENZA
+Il Software è concesso in licenza, non venduto. Il Titolare concede all'Utente il diritto non
+esclusivo e non trasferibile di usare il Software per il numero di installazioni e per gli
+impianti acquistati, per le proprie esigenze interne, alle condizioni della Licenza d'uso
+commerciale. Senza una licenza valida non è consentito alcun uso, salvo diverso accordo scritto
+con il Titolare.
+
+2. COSA NON È CONSENTITO
+Salvo i diritti inderogabili previsti dalla legge (artt. 64-ter e 64-quater L. 633/1941) e salvo
+quanto previsto per i componenti di terze parti (punto 6), l'Utente non può: copiare il Software
+oltre una copia di riserva; modificarlo, decompilarlo o crearne opere derivate; cederlo,
+noleggiarlo, prestarlo o metterlo a disposizione di terzi, anche in rete; usarlo su più
+installazioni di quelle acquistate; rimuovere gli avvisi di copyright e di licenza.
+
+3. PROPRIETÀ
+Il Software, la documentazione e ogni loro copia restano di proprietà esclusiva di Frederic
+Alfano. Configurazioni, pagine HMI, tabelle tag, macro e dati registrati creati dall'Utente
+restano di proprietà dell'Utente.
+
+4. DATI E RISERVATEZZA
+Il Software funziona sui sistemi dell'Utente e non invia dati al Titolare né a terzi. Le
+comunicazioni avvengono solo verso i PLC, i dispositivi e il database configurati dall'Utente.
+L'Utente è titolare dei dati trattati e responsabile del loro salvataggio e, se raccolgono
+informazioni su persone (ad esempio nomi di operatori), del rispetto della normativa sulla
+protezione dei dati personali.
+
+5. SICUREZZA DELL'IMPIANTO
+Il Software è uno strumento di supervisione: NON è un sistema di sicurezza e non deve essere
+l'unico mezzo per proteggere persone, macchine o ambiente. Arresti di emergenza, interblocchi e
+protezioni devono essere realizzati nel PLC o in dispositivi di sicurezza dedicati. L'Utente è
+responsabile della verifica delle configurazioni e dei comandi inviati ai PLC prima dell'uso in
+produzione, e della protezione della rete d'impianto da accessi non autorizzati.
+
+6. COMPONENTI DI TERZE PARTI
+Il Software usa librerie di altri autori (tra cui Python, Qt/PySide6, asyncua, python-can,
+pycomm3, pyserial), ciascuna soggetta alla propria licenza, elencate al punto 12 della Licenza
+d'uso commerciale. Per le librerie distribuite con licenza GNU LGPL l'Utente conserva tutti i
+diritti che tale licenza gli riconosce, compreso quello di sostituirle con versioni modificate.
+
+7. ESCLUSIONE DI GARANZIE
+Salvo la garanzia limitata prevista dalla Licenza d'uso commerciale e i diritti inderogabili di
+legge, il Software è fornito "così com'è", senza garanzia che sia privo di errori, che funzioni
+senza interruzioni o che sia adatto a uno scopo particolare.
+
+8. LIMITAZIONE DI RESPONSABILITÀ
+Salvo dolo, colpa grave e danni alla persona, il Titolare non risponde di danni indiretti o
+consequenziali (fermo impianto, mancata produzione, perdita di dati o di profitto, danni a
+macchine o prodotti) derivanti dall'uso o dal mancato uso del Software. La responsabilità
+complessiva del Titolare non supera il corrispettivo pagato per la licenza nei dodici mesi
+precedenti l'evento. Restano salvi i diritti del consumatore previsti dal D.Lgs. 206/2005.
+
+9. CESSAZIONE
+Il contratto cessa automaticamente se l'Utente ne viola i termini. Alla cessazione l'Utente deve
+smettere di usare il Software ed eliminarne tutte le copie, conservando i propri dati.
+
+10. LEGGE APPLICABILE
+Il presente contratto è regolato dalla legge italiana. Per ogni controversia è competente in via
+esclusiva il Foro di Foggia (Italia), salvo il foro inderogabile del consumatore.
+
+11. APPROVAZIONE SPECIFICA
+Ai sensi degli artt. 1341 e 1342 c.c. l'Utente approva specificamente i punti 1 (limiti della
+licenza), 2 (divieti), 5 (sicurezza dell'impianto), 7 (esclusione di
+garanzie), 8 (limitazione di responsabilità), 9 (cessazione) e 10 (legge applicabile e foro).
+
+
+Per domande su questo contratto: Evol Automation Italia - evolautomatio@libero.it

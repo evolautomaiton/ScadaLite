@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PySide6 import __version__ as pyside_version
 from PySide6.QtCore import Qt, qVersion
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -30,6 +30,8 @@ PRODUCT = "scada-lite"
 DESCRIPTION = "SCADA leggero: acquisizione dai PLC, registrazione storica e HMI configurabile"
 AUTHOR = "Frederic Alfano"
 COMPANY = "Evol Automation Italia"
+COPYRIGHT = "© 2026 Frederic Alfano. Tutti i diritti riservati."
+LICENSE_KIND = "Software proprietario, licenza d'uso commerciale"
 EMAIL = "evolautomatio@libero.it"
 
 LEGAL_DIR = Path(__file__).with_name("legal")
@@ -72,7 +74,7 @@ class AboutDialog(QDialog):
     def __init__(self, parent: QWidget | None = None, tab: str = "info") -> None:
         super().__init__(parent)
         self.setWindowTitle(f"Info su {PRODUCT}")
-        self.resize(620, 480)
+        self.resize(860, 600)
         layout = QVBoxLayout(self)
 
         self.tabs = QTabWidget()
@@ -98,6 +100,8 @@ class AboutDialog(QDialog):
             f"<p><b>Creato da</b> {escape(AUTHOR)}</p>"
             f"<p><b>Contatti</b><br>{escape(COMPANY)}<br>"
             f"<a href='mailto:{EMAIL}'>{escape(EMAIL)}</a></p>"
+            f"<p style='color:#8a96a3'>{escape(COPYRIGHT)}<br>{escape(LICENSE_KIND)}: "
+            "vedere le schede Licenza ed EULA.</p>"
         )
         self.info_label.setTextFormat(Qt.TextFormat.RichText)
         self.info_label.setOpenExternalLinks(True)
@@ -131,4 +135,5 @@ class AboutDialog(QDialog):
     def _text_view(text: str) -> QPlainTextEdit:
         view = QPlainTextEdit(text)
         view.setReadOnly(True)
+        view.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))   # testi allineati in colonne
         return view

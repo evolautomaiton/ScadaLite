@@ -1,0 +1,15 @@
+scada-lite - Software proprietario
+
+Copyright (c) 2026 Frederic Alfano. Tutti i diritti riservati.
+
+Questo software è concesso in licenza d'uso commerciale, non venduto. L'uso, la copia, la
+modifica e la distribuzione sono consentiti solo alle condizioni della Licenza d'uso commerciale
+e del Contratto di licenza con l'utente finale (EULA):
+
+  src/hmi/legal/licenza.txt
+  src/hmi/legal/eula.txt
+
+(gli stessi testi sono visibili nell'HMI, menu Info). Le librerie di terze parti usate dal
+software restano soggette alle rispettive licenze (punto 12 della Licenza).
+
+Contatti: Evol Automation Italia - evolautomatio@libero.it
