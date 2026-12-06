@@ -22,6 +22,8 @@ dependencies = [
     "openpyxl>=3.1",
     "PyYAML>=6.0",
     "loguru>=0.7",
+    "aiohttp>=3.9",       # accesso remoto: server HTTPS e WebSocket
+    "segno>=1.5",         # accesso remoto: codice QR per registrare il TOTP
 ]
 
 [project.optional-dependencies]
@@ -32,6 +34,7 @@ dev = ["pytest>=8", "pytest-asyncio>=0.23", "PySide6-Essentials>=6.5", "PyMySQL>
 scada-daemon = "plc_daemon.__main__:main"
 scada-logger = "tag_logger.__main__:main"
 scada-opcua-sim = "plc_daemon.simulator:main"
+scada-remote = "web_remote.__main__:main"
 
 [project.gui-scripts]
 scada-hmi = "hmi.__main__:main"
@@ -42,6 +45,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 tag_logger = ["*.sql"]
 hmi = ["legal/*.txt"]
+web_remote = ["static/*", "static/icons/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

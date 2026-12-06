@@ -67,6 +67,23 @@ hmi:
   #   user: ${HMI_DB_USER:-scada_reader}     # es. un utente di sola lettura
   #   password: ${HMI_DB_PASSWORD:-}
 
+# Accesso remoto (python -m web_remote): visualizzazione da browser o app (PWA) in HTTPS, con
+# utenti a ruoli (visualizzatore / operatore), password + codice TOTP e registro delle azioni.
+# Utenti: python -m web_remote utenti aggiungi NOME --ruolo operatore
+remote:
+  enabled: false             # spento finché non lo si accende esplicitamente
+  host: 0.0.0.0              # 127.0.0.1 = solo da questo computer (es. dietro un proxy inverso)
+  port: 8443
+  users_file: remote_users.yaml      # password in hash scrypt, file leggibile solo dal proprietario
+  certificate: ""            # vuoti = certificato autofirmato generato in remote_tls/
+  private_key: ""
+  allow: [127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]   # reti ammesse (VPN comprese)
+  idle_minutes: 15           # uscita automatica per inattività
+  max_session_hours: 12
+  lockout: {attempts: 5, minutes: 15}
+  audit_file: ../logs/remote_audit.log
+  trusted_proxies: []        # IP del proxy inverso da cui accettare X-Forwarded-For
+
 # Sorgente simulata (--source mock) e PLC simulato (python -m plc_daemon.simulator).
 mock:
   update_interval_s: 0.2

@@ -23,11 +23,14 @@ LIBRARIES = [  # modulo, distribuzione, a cosa serve
     ("openpyxl", "openpyxl", "file Excel"),
     ("yaml", "PyYAML", "configurazione"),
     ("loguru", "loguru", "log"),
+    ("aiohttp", "aiohttp", "accesso remoto (HTTPS e WebSocket)"),
+    ("segno", "segno", "accesso remoto (codice QR del TOTP)"),
     ("PySide6.QtWidgets", "PySide6-Essentials", "HMI"),
     ("PySide6.QtSvg", "PySide6-Essentials", "HMI (immagini SVG)"),
     ("plc_daemon", "scada-lite", "daemon e driver (Omron FINS e Modbus inclusi)"),
     ("hmi", "scada-lite", "HMI"),
     ("tag_logger", "scada-lite", "logger"),
+    ("web_remote", "scada-lite", "accesso remoto"),
 ]
 DEV_LIBRARIES = [("pytest", "pytest", "test"), ("pytest_asyncio", "pytest-asyncio", "test")]
 

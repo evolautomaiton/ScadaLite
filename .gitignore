@@ -13,3 +13,5 @@ build/
 config/ambiente.env
 run/
 eula-accettata.txt
+config/remote_users.yaml
+config/remote_tls/

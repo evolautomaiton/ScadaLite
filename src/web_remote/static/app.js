@@ -1,0 +1,1225 @@
+/* scada-lite — accesso remoto: pagine del progetto ridisegnate nel browser.
+ *
+ * Il server decide tutto ciò che conta per la sicurezza (chi può comandare, quale tag scrive un
+ * oggetto, con quali parametri si apre una pop-up): qui si disegna e si inoltrano le azioni
+ * dell'utente come «pagina/pop-up, oggetto, azione». Nessuno script inline (CSP), gli stili si
+ * impostano solo tramite CSSOM.
+ */
+"use strict";
+
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const STALE = "#6c757d", MUTED = "#8a949e", TEXT = "#e6e6e6";
+  const PARAM_RE = /\{(?!(?:value|unit)\})([A-Za-z_][A-Za-z0-9_]*)\}/g;
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const ACTIVITY_MS = 60000;
+
+  const state = {
+    csrf: "", user: "", role: "", ws: null, project: null, pages: {}, tags: {}, macros: {},
+    values: {}, alarms: [], page: "", views: [], popups: {}, runs: new Set(), pending: {}, nextId: 1,
+    lastActivity: 0, activitySent: 0, retry: 0, closedByServer: false, blinkOn: true,
+  };
+
+  // ---- utilità ----------------------------------------------------------------------------------
+  function el(tag, cls, parent) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+  function svg(tag, attrs, parent) {
+    const node = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined) node.setAttribute(k, v);
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+  function num(raw) {
+    if (typeof raw === "boolean") return raw ? 1 : 0;
+    if (raw === null || raw === undefined || raw === "") return null;
+    const n = typeof raw === "number" ? raw : parseFloat(String(raw).trim().replace(",", "."));
+    return Number.isFinite(n) ? n : null;
+  }
+  function fmt(value, decimals) {
+    if (typeof value === "boolean") value = value ? 1 : 0;
+    if (typeof value !== "number") return value === null || value === undefined ? "—" : String(value);
+    const d = Math.max(0, Math.min(10, decimals | 0));
+    return value.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+  function substitute(obj, params) {
+    if (!params || !Object.keys(params).length) return obj;
+    if (typeof obj === "string") return obj.replace(PARAM_RE, (m, name) => (name in params ? params[name] : m));
+    if (Array.isArray(obj)) return obj.map((x) => substitute(x, params));
+    if (obj && typeof obj === "object") {
+      const out = {};
+      for (const [k, v] of Object.entries(obj)) out[k] = substitute(v, params);
+      return out;
+    }
+    return obj;
+  }
+  function prop(spec, key, fallback) {
+    const v = spec.props ? spec.props[key] : undefined;
+    return v === undefined || v === null || v === "" ? fallback : v;
+  }
+  function tagValue(name) { return name ? state.values[name] : undefined; }
+  function isStale(name) { const v = tagValue(name); return !v || !v[1]; }
+  function good(name) { const v = tagValue(name); return v && v[1] ? v[0] : null; }
+  function unitOf(spec) {
+    const u = spec.props && spec.props.unit;
+    if (u !== undefined && u !== null) return String(u);
+    return spec.tag && state.tags[spec.tag] ? state.tags[spec.tag].unit || "" : "";
+  }
+  function caption(spec) { return spec.label || spec.tag || ""; }
+  function condition(name, when) {
+    const v = tagValue(name);
+    if (!v || !v[1] || v[0] === null) return null;
+    return Boolean(v[0]) === Boolean(when);
+  }
+  function fileUrl(name) { return "/api/file?f=" + encodeURIComponent(name); }
+  function canWrite() { return state.role === "operatore"; }
+
+  function toast(text, error) {
+    const node = el("div", "toast" + (error ? " error" : ""), $("toasts"));
+    node.textContent = text;
+    setTimeout(() => node.remove(), error ? 7000 : 4000);
+  }
+  function confirmDialog(text) {
+    return new Promise((resolve) => {
+      $("dialog-text").textContent = text;
+      $("dialog").classList.remove("hidden");
+      const done = (answer) => {
+        $("dialog").classList.add("hidden");
+        $("dialog-yes").onclick = $("dialog-no").onclick = null;
+        resolve(answer);
+      };
+      $("dialog-yes").onclick = () => done(true);
+      $("dialog-no").onclick = () => done(false);
+      $("dialog-yes").focus();
+    });
+  }
+
+  // ---- HTTP e sessione --------------------------------------------------------------------------
+  async function api(path, body) {
+    const options = { credentials: "same-origin", headers: {} };
+    if (body !== undefined) {
+      options.method = "POST";
+      options.headers["Content-Type"] = "application/json";
+      if (state.csrf) options.headers["X-CSRF-Token"] = state.csrf;
+      options.body = JSON.stringify(body);
+    }
+    const response = await fetch(path, options);
+    let data = {};
+    try { data = await response.json(); } catch (e) { /* risposta non JSON */ }
+    return { status: response.status, data };
+  }
+
+  function showLogin(reason) {
+    closeSocket();
+    state.csrf = "";
+    $("app").classList.add("hidden");
+    $("login").classList.remove("hidden");
+    $("login-reason").textContent = reason || "";
+    $("login-password").value = "";
+    $("login-code").value = "";
+    $("login-error").textContent = "";
+    ($("login-user").value ? $("login-password") : $("login-user")).focus();
+  }
+
+  async function startSession(data) {
+    state.csrf = data.csrf;
+    state.user = data.user;
+    state.role = data.role;
+    $("login").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    $("user-label").textContent = `${data.user} · ${data.role}`;
+    state.lastActivity = Date.now();
+    connect();
+  }
+
+  $("login-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = $("login-submit");
+    button.disabled = true;
+    $("login-error").textContent = "";
+    try {
+      const { status, data } = await api("/api/login", {
+        user: $("login-user").value.trim(),
+        password: $("login-password").value,
+        code: $("login-code").value.replace(/\s/g, ""),
+      });
+      if (status === 200) {
+        $("login-password").value = "";
+        await startSession(data);
+      } else {
+        $("login-error").textContent = data.error || "Accesso non riuscito";
+        $("login-code").value = "";
+        $("login-code").focus();
+      }
+    } catch (e) {
+      $("login-error").textContent = "Servizio non raggiungibile";
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  $("logout").addEventListener("click", async () => {
+    state.closedByServer = true;
+    try { await api("/api/logout", {}); } catch (e) { /* comunque fuori */ }
+    showLogin("Sei uscito.");
+  });
+
+  // attività dell'utente (non i dati che arrivano): tiene viva la sessione
+  for (const name of ["pointerdown", "keydown", "wheel", "touchstart"]) {
+    window.addEventListener(name, () => {
+      state.lastActivity = Date.now();
+      if (state.ws && state.ws.readyState === 1 && Date.now() - state.activitySent > ACTIVITY_MS) {
+        state.activitySent = Date.now();
+        state.ws.send(JSON.stringify({ type: "activity" }));
+      }
+    }, { passive: true, capture: true });
+  }
+
+  // ---- WebSocket ---------------------------------------------------------------------------------
+  function closeSocket() {
+    if (state.ws) {
+      state.ws.onclose = null;
+      try { state.ws.close(); } catch (e) { /* già chiuso */ }
+      state.ws = null;
+    }
+    for (const id of Object.keys(state.popups)) removePopup(id, false);
+  }
+
+  function setConn(kind) {
+    const node = $("conn-state");
+    node.className = "conn " + kind;
+    node.title = kind === "ok" ? "Collegato" : kind === "bad" ? "Collegamento interrotto: nuovo tentativo…" : "Collegamento…";
+  }
+
+  function connect() {
+    closeSocket();
+    state.closedByServer = false;
+    setConn("");
+    const ws = new WebSocket(`wss://${location.host}/ws`);
+    state.ws = ws;
+    ws.onopen = () => ws.send(JSON.stringify({ type: "hello", csrf: state.csrf }));
+    ws.onmessage = (event) => {
+      let msg;
+      try { msg = JSON.parse(event.data); } catch (e) { return; }
+      handle(msg);
+    };
+    ws.onclose = async (event) => {
+      state.ws = null;
+      for (const id of Object.keys(state.popups)) removePopup(id, false);
+      if (state.closedByServer || event.code === 4401 || event.code === 4403) {
+        showLogin(event.reason || "Sessione terminata: accedi di nuovo.");
+        return;
+      }
+      setConn("bad");
+      const delay = Math.min(30000, 1000 * 2 ** Math.min(state.retry++, 5));
+      setTimeout(async () => {
+        try {
+          const { status, data } = await api("/api/session");
+          if (status === 200) { state.csrf = data.csrf; connect(); }
+          else showLogin("Sessione scaduta: accedi di nuovo.");
+        } catch (e) {
+          ws.onclose({ code: 1006 });
+        }
+      }, delay);
+    };
+  }
+
+  function send(command) {
+    return new Promise((resolve) => {
+      if (!state.ws || state.ws.readyState !== 1) { toast("Non collegato", true); resolve(false); return; }
+      const id = state.nextId++;
+      state.pending[id] = resolve;
+      state.ws.send(JSON.stringify({ type: "command", id, ...command }));
+      setTimeout(() => { if (state.pending[id]) { delete state.pending[id]; resolve(false); } }, 15000);
+    });
+  }
+
+  function handle(msg) {
+    switch (msg.type) {
+      case "init":
+        state.retry = 0;
+        setConn("ok");
+        state.user = msg.user;
+        state.role = msg.role;
+        $("user-label").textContent = `${msg.user} · ${msg.role}`;
+        state.values = msg.values || {};
+        loadProject(msg.project);
+        setAlarms(msg.alarms || []);
+        break;
+      case "values":
+        Object.assign(state.values, msg.values);
+        refresh(Object.keys(msg.values));
+        break;
+      case "alarms":
+        setAlarms(msg.alarms);
+        break;
+      case "navigate":
+        showPage(msg.page);
+        break;
+      case "popup_open":
+        openPopup(msg);
+        break;
+      case "popup_close":
+        removePopup(msg.id, false);
+        break;
+      case "runs":
+        state.runs = new Set(msg.keys);
+        refreshAll();
+        break;
+      case "message":
+        toast(msg.text, msg.error);
+        break;
+      case "result": {
+        const resolve = state.pending[msg.id];
+        delete state.pending[msg.id];
+        if (!msg.ok) toast(msg.error || "Comando rifiutato", true);
+        if (resolve) resolve(Boolean(msg.ok));
+        break;
+      }
+      case "logout":
+        state.closedByServer = true;
+        showLogin(msg.reason);
+        break;
+      default:
+        break;
+    }
+  }
+
+  // ---- progetto e pagine ----------------------------------------------------------------------
+  function loadProject(project) {
+    state.project = project;
+    state.tags = project.tags || {};
+    state.macros = project.macros || {};
+    state.pages = {};
+    for (const page of project.pages) state.pages[page.id] = page;
+    $("project-name").textContent = project.name || "scada-lite";
+    document.title = `${project.name || "scada-lite"} — accesso remoto`;
+    const select = $("page-select");
+    select.textContent = "";
+    for (const page of project.pages.filter((p) => !p.popup)) {
+      const option = el("option", "", select);
+      option.value = page.id;
+      option.textContent = page.title;
+    }
+    const remembered = sessionStorage.getItem("page");
+    const first = project.pages.find((p) => !p.popup);
+    showPage(state.pages[state.page] && !state.pages[state.page].popup ? state.page
+      : state.pages[remembered] && !state.pages[remembered].popup ? remembered : first ? first.id : "");
+  }
+
+  $("page-select").addEventListener("change", (event) => showPage(event.target.value));
+
+  function showPage(id) {
+    const page = state.pages[id];
+    if (!page || page.popup) return;
+    state.page = id;
+    sessionStorage.setItem("page", id);
+    $("page-select").value = id;
+    const container = $("page");
+    for (const view of state.views.filter((v) => !v.popup)) view.destroy();
+    state.views = state.views.filter((v) => v.popup);
+    container.textContent = "";
+    paintPageBackground(container, page);
+    for (const spec of page.widgets) {
+      const view = makeView(spec, { page: id, popup: null, params: {} }, container);
+      if (view) state.views.push(view);
+    }
+    fit();
+    refreshAll();
+  }
+
+  function paintPageBackground(container, page) {
+    container.style.width = page.width + "px";
+    container.style.height = page.height + "px";
+    container.style.background = page.background || "#1b2026";
+    if (page.background_image) {
+      container.style.backgroundImage = `url("${fileUrl(page.background_image)}")`;
+      const fitMode = page.background_fit || "cover";
+      container.style.backgroundRepeat = fitMode === "tile" ? "repeat" : "no-repeat";
+      container.style.backgroundPosition = fitMode === "tile" ? "0 0" : "center";
+      container.style.backgroundSize = { cover: "cover", contain: "contain", stretch: "100% 100%", center: "auto", tile: "auto" }[fitMode] || "cover";
+    }
+  }
+
+  function fit() {
+    const page = state.pages[state.page];
+    if (!page) return;
+    const viewport = $("viewport"), container = $("page");
+    const mode = page.scale || "fit";
+    const w = viewport.clientWidth, h = viewport.clientHeight;
+    viewport.classList.toggle("scroll", mode === "none");
+    if (mode === "none") {
+      container.style.transform = "none";
+      container.style.left = container.style.top = "0px";
+    } else if (mode === "stretch") {
+      container.style.transform = `scale(${w / page.width}, ${h / page.height})`;
+      container.style.left = container.style.top = "0px";
+    } else {
+      const s = Math.min(w / page.width, h / page.height);
+      container.style.transform = `scale(${s})`;
+      container.style.left = Math.max(0, (w - page.width * s) / 2) + "px";
+      container.style.top = Math.max(0, (h - page.height * s) / 2) + "px";
+    }
+    for (const view of state.views) if (view.resize) view.resize();
+  }
+  window.addEventListener("resize", fit);
+
+  function refresh(names) {
+    const changed = new Set(names);
+    for (const view of state.views) if (view.tags.some((t) => changed.has(t))) view.update();
+  }
+  function refreshAll() { for (const view of state.views) view.update(); }
+
+  setInterval(() => {   // lampeggio comune (stati multistato, colori delle forme)
+    state.blinkOn = !state.blinkOn;
+    for (const view of state.views) if (view.blinking) view.update();
+  }, 500);
+
+  // ---- pop-up ------------------------------------------------------------------------------------
+  function openPopup(msg) {
+    if (state.popups[msg.id]) { state.popups[msg.id].node.style.zIndex = String(41 + state.nextId++); return; }
+    const page = state.pages[msg.page];
+    if (!page) return;
+    const node = el("div", "popup", $("popups"));
+    const head = el("div", "popup-head", node);
+    el("span", "", head).textContent = msg.title || page.title;
+    const close = el("button", "x", head);
+    close.type = "button";
+    close.textContent = "×";
+    close.setAttribute("aria-label", "Chiudi");
+    const body = el("div", "popup-body", node);
+    paintPageBackground(body, page);
+    const views = [];
+    for (const raw of page.widgets) {
+      const spec = substitute(raw, msg.params);
+      const view = makeView(spec, { page: page.id, popup: msg.id, params: msg.params }, body);
+      if (view) { view.popup = msg.id; views.push(view); state.views.push(view); }
+    }
+    const viewport = $("viewport").getBoundingClientRect();
+    const count = Object.keys(state.popups).length;
+    const scale = Math.min(1, (window.innerWidth - 16) / page.width, (window.innerHeight - 60) / (page.height + 32));
+    body.style.transformOrigin = "0 0";
+    body.style.transform = `scale(${scale})`;
+    node.style.width = page.width * scale + "px";
+    node.style.height = page.height * scale + 32 + "px";
+    node.style.left = Math.max(8, viewport.left + (viewport.width - page.width * scale) / 2 + count * 24) + "px";
+    node.style.top = Math.max(48, viewport.top + (viewport.height - page.height * scale - 32) / 2 + count * 24) + "px";
+    node.style.zIndex = String(41 + state.nextId++);
+    state.popups[msg.id] = { node, views };
+    close.addEventListener("click", () => removePopup(msg.id, true));
+    node.addEventListener("pointerdown", () => { node.style.zIndex = String(41 + state.nextId++); });
+    node.addEventListener("keydown", (e) => { if (e.key === "Escape") removePopup(msg.id, true); });
+    dragByHead(head, node);
+    for (const view of views) view.update();
+  }
+
+  function removePopup(id, notify) {
+    const popup = state.popups[id];
+    if (!popup) return;
+    delete state.popups[id];
+    for (const view of popup.views) view.destroy();
+    state.views = state.views.filter((v) => v.popup !== id);
+    popup.node.remove();
+    if (notify && state.ws && state.ws.readyState === 1) {
+      state.ws.send(JSON.stringify({ type: "command", id: state.nextId++, action: "popup_closed", popup: id }));
+    }
+  }
+
+  function dragByHead(head, node) {
+    let start = null;
+    head.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("button")) return;
+      start = { x: e.clientX, y: e.clientY, left: node.offsetLeft, top: node.offsetTop };
+      head.setPointerCapture(e.pointerId);
+    });
+    head.addEventListener("pointermove", (e) => {
+      if (!start) return;
+      node.style.left = Math.max(0, Math.min(window.innerWidth - 60, start.left + e.clientX - start.x)) + "px";
+      node.style.top = Math.max(0, Math.min(window.innerHeight - 30, start.top + e.clientY - start.y)) + "px";
+    });
+    head.addEventListener("pointerup", () => { start = null; });
+    head.addEventListener("pointercancel", () => { start = null; });
+  }
+
+  // ---- allarmi -----------------------------------------------------------------------------------
+  function setAlarms(alarms) {
+    state.alarms = alarms;
+    const active = alarms.filter((a) => a.active).length;
+    const unacked = alarms.filter((a) => !a.acked).length;
+    const badge = $("alarm-badge");
+    badge.textContent = String(active);
+    badge.classList.toggle("active", active > 0);
+    badge.classList.toggle("unacked", unacked > 0);
+    badge.title = `Allarmi attivi: ${active}, da riconoscere: ${unacked}`;
+    const rows = $("alarm-rows");
+    rows.textContent = "";
+    if (!alarms.length) {
+      const td = el("td", "", el("tr", "", rows));
+      td.colSpan = 4;
+      td.textContent = "Nessun allarme";
+    }
+    for (const alarm of alarms) {
+      const tr = el("tr", (alarm.active ? "active" : "") + (alarm.acked ? "" : " unacked"), rows);
+      el("td", "", tr).textContent = alarm.raised_at ? new Date(alarm.raised_at).toLocaleString() : "";
+      el("td", "", tr).textContent = alarm.text;
+      el("td", "", tr).textContent = alarm.condition;
+      el("td", "", tr).textContent = (alarm.active ? "attivo" : "rientrato") + (alarm.acked ? "" : ", da riconoscere");
+    }
+  }
+  $("alarm-badge").addEventListener("click", () => $("alarms").classList.toggle("hidden"));
+  $("alarms-close").addEventListener("click", () => $("alarms").classList.add("hidden"));
+
+  // ---- oggetti -----------------------------------------------------------------------------------
+  function makeView(spec, ctx, parent) {
+    const factory = WIDGETS[spec.type];
+    if (!factory) return null;
+    const node = el("div", "w w-" + spec.type, parent);
+    node.style.left = spec.x + "px";
+    node.style.top = spec.y + "px";
+    node.style.width = spec.width + "px";
+    node.style.height = spec.height + "px";
+    const view = {
+      spec, ctx, node, popup: ctx.popup, blinking: false,
+      tags: [spec.tag, spec.hide_tag, spec.disable_tag].filter(Boolean),
+      draw: () => {}, destroy: () => node.remove(),
+    };
+    factory(view);
+    const draw = view.draw;
+    view.update = () => {
+      const hidden = spec.hide_tag && condition(spec.hide_tag, spec.hide_when !== false) === true;
+      node.classList.toggle("hidden", Boolean(hidden));
+      const disabled = spec.disable_tag && condition(spec.disable_tag, spec.disable_when !== false) !== false;
+      node.classList.toggle("disabled", Boolean(disabled));
+      if (!hidden) draw();
+    };
+    return view;
+  }
+
+  function command(view, action, extra) {
+    return send({ action, page: view.ctx.page, popup: view.ctx.popup, widget: view.spec.id, ...(extra || {}) });
+  }
+
+  function canvasFor(view) {
+    const canvas = el("canvas", "", view.node);
+    view.resize = () => {
+      const ratio = (window.devicePixelRatio || 1) * Math.max(1, currentScale());
+      canvas.width = Math.round(view.spec.width * ratio);
+      canvas.height = Math.round(view.spec.height * ratio);
+      canvas.style.width = view.spec.width + "px";
+      canvas.style.height = view.spec.height + "px";
+      view.ratio = ratio;
+      view.update && view.update();
+    };
+    view.resize();
+    return () => {
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(view.ratio, 0, 0, view.ratio, 0, 0);
+      ctx.clearRect(0, 0, view.spec.width, view.spec.height);
+      return ctx;
+    };
+  }
+  function currentScale() {
+    const m = /scale\(([\d.]+)/.exec($("page").style.transform || "");
+    return m ? parseFloat(m[1]) : 1;
+  }
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, Math.max(0, Math.min(r, w / 2, h / 2)));
+    else ctx.rect(x, y, w, h);
+  }
+  function shade(color, factor) {   // schiarisce (>1) o scurisce (<1) un colore #rrggbb
+    const m = /^#?([0-9a-f]{6})$/i.exec(color || "");
+    if (!m) return color;
+    const n = parseInt(m[1], 16);
+    const c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.max(0, Math.min(255, Math.round(factor > 1 ? v + (255 - v) * (factor - 1) : v * factor))));
+    return `rgb(${c[0]},${c[1]},${c[2]})`;
+  }
+
+  const WIDGETS = {
+    led(view) {
+      const getCtx = canvasFor(view);
+      view.draw = () => {
+        const s = view.spec, ctx = getCtx();
+        const on = Boolean(good(s.tag)) !== Boolean(prop(s, "invert", false));
+        const color = isStale(s.tag) ? STALE : on ? prop(s, "on_color", "#2ecc40") : prop(s, "off_color", "#e74c3c");
+        const d = Math.max(8, Math.min(s.width, s.height) - 8);
+        const cx = 4 + d / 2, cy = s.height / 2;
+        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, d / 2);
+        g.addColorStop(0, shade(color, 1.5));
+        g.addColorStop(1, shade(color, 0.77));
+        ctx.beginPath();
+        ctx.arc(cx, cy, d / 2, 0, Math.PI * 2);
+        ctx.fillStyle = g;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#111";
+        ctx.stroke();
+        if (caption(s) && s.width > d + 16) {
+          ctx.fillStyle = TEXT;
+          ctx.font = "13px system-ui, sans-serif";
+          ctx.textBaseline = "middle";
+          ctx.fillText(caption(s), d + 12, cy);
+        }
+      };
+    },
+
+    button(view) {
+      const s = view.spec, b = el("button", "w-button", view.node);
+      b.type = "button";
+      b.textContent = caption(s) || "Pulsante";
+      if (prop(s, "font_size")) b.style.fontSize = prop(s, "font_size") + "pt";
+      const mode = String(prop(s, "mode", "momentary")).toLowerCase();
+      const meta = state.tags[s.tag];
+      let pressed = false;
+      const writable = () => canWrite() && meta && meta.writable;
+      if (mode === "momentary") {
+        b.addEventListener("pointerdown", async (e) => {
+          if (!writable() || e.button !== 0) return;
+          b.setPointerCapture(e.pointerId);
+          pressed = true;
+          view.update();
+          await command(view, "press");
+        });
+        const release = () => {
+          if (!pressed) return;
+          pressed = false;
+          view.update();
+          command(view, "release");
+        };
+        b.addEventListener("pointerup", release);
+        b.addEventListener("pointercancel", release);
+        b.addEventListener("lostpointercapture", release);
+        b.addEventListener("contextmenu", (e) => e.preventDefault());
+      } else {
+        b.addEventListener("click", async () => {
+          if (!writable()) return;
+          const text = prop(s, "confirm", "");
+          if (text && !(await confirmDialog(text))) return;
+          command(view, "click");
+        });
+      }
+      view.draw = () => {
+        b.disabled = !writable();
+        b.title = !canWrite() ? "Il tuo utente può solo visualizzare" : !meta ? "Tag inesistente" : !meta.writable ? "Tag in sola lettura" : "";
+        const active = pressed || (good(s.tag) === true || good(s.tag) === 1);
+        b.style.background = b.disabled ? "" : active ? prop(s, "on_color", "#2e86de") : "#3b4450";
+      };
+    },
+
+    macro_button(view) {
+      const s = view.spec, b = el("button", "w-button", view.node);
+      b.type = "button";
+      const macroId = prop(s, "macro", "");
+      const macro = state.macros[macroId];
+      b.textContent = s.label || (macro ? macro.name : macroId) || "Macro";
+      if (prop(s, "font_size")) b.style.fontSize = prop(s, "font_size") + "pt";
+      if (s.tag) view.tags.push(s.tag);
+      const key = macroId + (Object.keys(view.ctx.params).length ? "|" + Object.keys(view.ctx.params).sort().map((k) => `${k}=${view.ctx.params[k]}`).join("&") : "");
+      b.addEventListener("click", async () => {
+        if (!canWrite() || !macro) return;
+        if (macro.confirm && !(await confirmDialog(macro.confirm))) return;
+        command(view, "macro");
+      });
+      view.draw = () => {
+        b.disabled = !canWrite() || !macro;
+        b.title = !canWrite() ? "Il tuo utente può solo visualizzare" : !macro ? "Macro inesistente" : "";
+        const running = state.runs.has(key);
+        const on = s.tag && (good(s.tag) === true || good(s.tag) === 1);
+        b.style.background = b.disabled ? "" : running ? prop(s, "running_color", "#d68910") : on ? prop(s, "on_color", "#2e86de") : prop(s, "color", "#3b4450");
+      };
+    },
+
+    page_button(view) {
+      const s = view.spec, b = el("button", "w-button", view.node);
+      b.type = "button";
+      const target = prop(s, "page", "");
+      const page = state.pages[target];
+      b.textContent = s.label || (page ? page.title : target) || "Pagina";
+      if (prop(s, "font_size")) b.style.fontSize = prop(s, "font_size") + "pt";
+      b.addEventListener("click", () => {
+        if (!page) return;
+        if (page.popup) command(view, "navigate");
+        else showPage(target);       // cambio di pagina: non serve chiedere al server
+      });
+      view.draw = () => {
+        b.disabled = !page;
+        b.style.background = b.disabled ? "" : target === state.page ? prop(s, "active_color", "#2e86de") : prop(s, "color", "#3b4450");
+      };
+    },
+
+    numeric_display(view) {
+      const s = view.spec, box = el("div", "w-num", view.node);
+      const cap = el("div", "w-caption", box);
+      cap.textContent = caption(s);
+      const value = el("div", "w-num-value", box);
+      value.style.fontSize = prop(s, "font_size", 22) + "px";
+      view.draw = () => {
+        const v = tagValue(s.tag);
+        value.textContent = v ? `${fmt(v[0], prop(s, "decimals", 1))} ${unitOf(s)}`.trim() : "—";
+        value.style.color = isStale(s.tag) ? STALE : prop(s, "color", "#7fdbff");
+      };
+    },
+
+    numeric_input(view) {
+      const s = view.spec, box = el("form", "w-input", view.node);
+      const meta = state.tags[s.tag] || {};
+      if (caption(s)) el("div", "w-caption", box).textContent = caption(s) + (unitOf(s) ? ` [${unitOf(s)}]` : "");
+      const row = el("div", "w-input-row", box);
+      const input = el("input", "", row);
+      input.inputMode = "decimal";
+      input.autocomplete = "off";
+      const ok = el("button", "", row);
+      ok.type = "submit";
+      ok.textContent = "✓";
+      const lo = num(prop(s, "min", null)) ?? meta.min ?? null, hi = num(prop(s, "max", null)) ?? meta.max ?? null;
+      const decimals = prop(s, "decimals", meta.integer ? 0 : 2);
+      let editing = false;
+      input.addEventListener("focus", () => { editing = true; input.select(); });
+      input.addEventListener("blur", () => { editing = false; view.update(); });
+      box.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const n = num(input.value);
+        if (n === null) { toast(`«${input.value}» non è un numero`, true); return; }
+        if ((lo !== null && n < lo) || (hi !== null && n > hi)) { toast(`Valore fuori range [${fmt(lo, decimals)}, ${fmt(hi, decimals)}]`, true); return; }
+        if (await command(view, "set", { value: n })) { editing = false; input.blur(); }
+      });
+      view.draw = () => {
+        const writable = canWrite() && meta.writable;
+        input.disabled = ok.disabled = !writable;
+        input.title = !canWrite() ? "Il tuo utente può solo visualizzare" : lo !== null && hi !== null ? `da ${fmt(lo, decimals)} a ${fmt(hi, decimals)}` : "";
+        if (!editing) {
+          const v = tagValue(s.tag);
+          input.value = v && v[0] !== null ? fmt(v[0], decimals) : "";
+          input.style.color = isStale(s.tag) ? STALE : "";
+        }
+      };
+    },
+
+    bar_gauge(view) {
+      const getCtx = canvasFor(view);
+      view.draw = () => {
+        const s = view.spec, ctx = getCtx();
+        const capH = caption(s) ? 16 : 0;
+        if (capH) {
+          ctx.fillStyle = MUTED; ctx.font = "12px system-ui, sans-serif"; ctx.textBaseline = "top";
+          ctx.fillText(caption(s), 0, 1);
+        }
+        const x = 1, y = capH + 1, w = s.width - 2, h = s.height - capH - 2;
+        roundRect(ctx, x, y, w, h, 3);
+        ctx.fillStyle = "#141a1f"; ctx.fill();
+        ctx.strokeStyle = "#39424c"; ctx.lineWidth = 1; ctx.stroke();
+        const v = num(good(s.tag) ?? (tagValue(s.tag) || [])[0]);
+        const lo = num(prop(s, "min", 0)) ?? 0, hi = num(prop(s, "max", 100)) ?? 100;
+        const f = v === null || hi <= lo ? 0 : Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+        const vertical = String(prop(s, "orientation", "horizontal")).toLowerCase().startsWith("v");
+        ctx.fillStyle = isStale(s.tag) ? STALE : prop(s, "color", "#3fa7ff");
+        if (f > 0) {
+          if (vertical) roundRect(ctx, x, y + h * (1 - f), w, h * f, 3);
+          else roundRect(ctx, x, y, w * f, h, 3);
+          ctx.fill();
+        }
+        const tv = tagValue(s.tag);
+        if (prop(s, "show_value", true) && tv) {
+          ctx.fillStyle = TEXT; ctx.font = "13px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText(`${fmt(tv[0], prop(s, "decimals", 1))} ${unitOf(s)}`.trim(), x + w / 2, y + h / 2);
+          ctx.textAlign = "start";
+        }
+      };
+    },
+
+    text(view) {
+      const s = view.spec, box = el("div", "w-text", view.node), span = el("span", "", box);
+      if (prop(s, "font_family")) span.style.fontFamily = prop(s, "font_family");
+      span.style.fontSize = Math.max(4, prop(s, "font_size", 14)) + "px";
+      span.style.fontWeight = prop(s, "bold", false) ? "bold" : "normal";
+      span.style.fontStyle = prop(s, "italic", false) ? "italic" : "normal";
+      span.style.textDecoration = prop(s, "underline", false) ? "underline" : "none";
+      span.style.textAlign = prop(s, "align", "left");
+      span.style.whiteSpace = prop(s, "wrap", true) ? "pre-wrap" : "pre";
+      box.style.alignItems = { top: "flex-start", middle: "center", bottom: "flex-end" }[prop(s, "valign", "middle")] || "center";
+      if (prop(s, "background")) box.style.background = prop(s, "background");
+      if (prop(s, "border_color")) box.style.border = "1px solid " + prop(s, "border_color");
+      view.draw = () => {
+        let text = String(prop(s, "text", ""));
+        if (text.includes("{")) {
+          const v = tagValue(s.tag);
+          text = text.replaceAll("{value}", v && v[0] !== null ? fmt(v[0], prop(s, "decimals", 1)) : "—").replaceAll("{unit}", unitOf(s));
+        }
+        span.textContent = text;
+        span.style.color = s.tag && isStale(s.tag) ? STALE : prop(s, "color", TEXT);
+      };
+    },
+
+    image(view) {
+      const s = view.spec, img = el("img", "w-image", view.node);
+      img.alt = "";
+      img.draggable = false;
+      if (prop(s, "file")) img.src = fileUrl(prop(s, "file"));
+      img.style.objectFit = { contain: "contain", cover: "cover", stretch: "fill", center: "none" }[prop(s, "fit", "contain")] || "contain";
+      img.style.opacity = String(num(prop(s, "opacity", 1)) ?? 1);
+    },
+
+    multistate(view) {
+      const s = view.spec, box = el("div", "w-ms", view.node), span = el("span", "", box);
+      span.style.fontSize = Math.max(4, prop(s, "font_size", 16)) + "px";
+      span.style.fontWeight = prop(s, "bold", true) ? "bold" : "normal";
+      if (prop(s, "font_family")) span.style.fontFamily = prop(s, "font_family");
+      span.style.textAlign = prop(s, "align", "center");
+      const bw = Math.max(0, prop(s, "border_width", 2) | 0);
+      box.style.borderRadius = Math.max(0, prop(s, "radius", 4) | 0) + "px";
+      const states = prop(s, "states", []);
+      const stateValue = (raw) => {
+        if (raw === null || raw === undefined || raw === "") return null;
+        if (typeof raw === "boolean") return raw ? 1 : 0;
+        const n = num(raw);
+        return n !== null && Number.isInteger(n) ? n : null;
+      };
+      view.draw = () => {
+        const v = tagValue(s.tag);
+        let st = null;
+        if (v && v[0] !== null) {
+          const n = stateValue(v[0]);
+          st = (n !== null && states.find((x) => x.value === n)) || states.find((x) => x.value === null) || null;
+        }
+        view.blinking = Boolean(st && st.blink);
+        if (!st) {
+          box.style.background = "#2b3036";
+          box.style.border = `${Math.max(1, bw)}px solid ${STALE}`;
+          box.style.backgroundImage = "none";
+          box.style.opacity = "1";
+          span.style.color = STALE;
+          span.textContent = v && v[0] !== null ? "" : "—";
+          return;
+        }
+        const stale = !v[1];
+        box.style.opacity = stale ? "0.45" : st.blink && !state.blinkOn ? "0.25" : "1";
+        box.style.backgroundColor = st.background || "transparent";
+        box.style.border = bw && st.border_color ? `${bw}px solid ${st.border_color}` : "none";
+        box.style.backgroundImage = st.image ? `url("${fileUrl(st.image)}")` : "none";
+        box.style.backgroundSize = { contain: "contain", cover: "cover", stretch: "100% 100%", center: "auto" }[st.image_fit || "contain"] || "contain";
+        span.style.color = stale ? STALE : st.color || "#ffffff";
+        let text = String(st.text || "");
+        if (text.includes("{")) {
+          text = text.replaceAll("{value}", fmt(v[0], stateValue(v[0]) !== null ? 0 : 2)).replaceAll("{unit}", unitOf(s));
+        }
+        span.textContent = text;
+      };
+    },
+
+    gauge(view) {
+      const getCtx = canvasFor(view);
+      const s = view.spec;
+      const pointers = prop(s, "pointers", []);
+      for (const p of pointers) if (p.tag) view.tags.push(p.tag);
+      const lo = num(prop(s, "min", 0)) ?? 0;
+      let hi = num(prop(s, "max", 100));
+      if (hi === null || hi <= lo) hi = lo + 100;
+      const sweep = Math.max(10, Math.min(360, num(prop(s, "sweep", 270)) ?? 270));
+      const rotation = num(prop(s, "rotation", 0)) || 0;
+      let major = num(prop(s, "major_step", null));
+      if (major === null || major <= 0 || (hi - lo) / major > 200) major = niceStep(hi - lo, 6);
+      let minor = num(prop(s, "minor_step", null));
+      if (minor === null) minor = major / 5;
+      const frac = (v) => Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+      const angle = (v) => 90 + sweep / 2 - frac(v) * sweep - rotation;
+      const rad = (a) => (a * Math.PI) / 180;
+      const showValue = prop(s, "show_value", true);
+      const valueBox = sweep >= 200 ? [0.5, 0.82] : [0.14, 0.42];
+      view.draw = () => {
+        const ctx = getCtx();
+        let ax = 4, ay = 4, aw = s.width - 8, ah = s.height - 8;
+        const bg = prop(s, "background", "");
+        if (bg) { roundRect(ctx, 0, 0, s.width, s.height, 6); ctx.fillStyle = bg; ctx.fill(); }
+        let capH = 0;
+        if (caption(s)) {
+          capH = Math.max(12, Math.min(18, ah * 0.09));
+          ctx.fillStyle = MUTED; ctx.font = `${Math.floor(capH * 0.85)}px system-ui, sans-serif`;
+          ctx.textAlign = "center"; ctx.textBaseline = "middle";
+          ctx.fillText(caption(s), ax + aw / 2, ay + capH / 2);
+        }
+        const legend = pointers.filter((p) => p.label);
+        const legendH = legend.length ? Math.max(11, Math.min(15, ah * 0.07)) : 0;
+        ay += capH + 2; ah -= capH + 2 + legendH + (legend.length ? 2 : 0);
+        if (aw < 20 || ah < 20) return;
+        // centro e raggio come nell'HMI
+        const start = angle(lo);
+        const angles = [start, start - sweep];
+        for (let a = Math.floor((start - sweep) / 90) * 90; a <= start; a += 90) if (a >= start - sweep) angles.push(a);
+        const xs = [0, ...angles.map((a) => Math.cos(rad(a)))], ys = [0, ...angles.map((a) => -Math.sin(rad(a)))];
+        const hub = 0.18;
+        const x0 = Math.min(...xs, -hub), x1 = Math.max(...xs, hub);
+        const y0 = Math.min(...ys, -hub), y1 = Math.max(...ys, showValue ? valueBox[1] : hub);
+        const r = Math.min(aw / (x1 - x0), ah / (y1 - y0));
+        const cx = ax + (aw - (x1 - x0) * r) / 2 - x0 * r, cy = ay + (ah - (y1 - y0) * r) / 2 - y0 * r;
+        const ring = r * 0.85, thick = Math.max(3, r * 0.09);
+        const pt = (a, rr) => [cx + rr * Math.cos(rad(a)), cy - rr * Math.sin(rad(a))];
+        const arc = (rr, a0, a1, color, width) => {   // da a0 ad a1 (gradi antiorari)
+          ctx.beginPath();
+          ctx.arc(cx, cy, rr, -rad(a0), -rad(a1), a1 > a0);
+          ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineCap = "butt"; ctx.stroke();
+        };
+        const stale = isStale(s.tag);
+        arc(ring, start, start - sweep, prop(s, "track_color", "#39424c"), thick);
+        for (const [zlo, zhi, color] of prop(s, "zones", [])) {
+          if (zhi > lo && zlo < hi) arc(ring, angle(Math.max(lo, zlo)), angle(Math.min(hi, zhi)), color, thick);
+        }
+        const style = String(prop(s, "style", "needle"));
+        const tv = tagValue(s.tag);
+        const value = tv ? num(tv[0]) : null;
+        if ((style === "arc" || style === "needle_arc") && value !== null) {
+          arc(ring, start, angle(value), stale ? STALE : prop(s, "arc_color", "#3fa7ff"), thick);
+        }
+        const scaleColor = prop(s, "scale_color", "#c8ced4");
+        const inner = ring - thick / 2;
+        const majors = ticks(lo, hi, major);
+        ctx.strokeStyle = scaleColor;
+        ctx.lineWidth = Math.max(1, r * 0.012);
+        if (minor) for (const v of ticks(lo, hi, minor)) {
+          if (majors.some((m) => Math.abs(v - m) < minor * 1e-6)) continue;
+          const [px, py] = pt(angle(v), inner), [qx, qy] = pt(angle(v), inner - r * 0.06);
+          ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(qx, qy); ctx.stroke();
+        }
+        ctx.lineWidth = Math.max(1.5, r * 0.025);
+        for (const v of majors) {
+          const [px, py] = pt(angle(v), inner), [qx, qy] = pt(angle(v), inner - r * 0.12);
+          ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(qx, qy); ctx.stroke();
+        }
+        const sd = prop(s, "scale_decimals", null);
+        const decimals = sd === null ? stepDecimals(major) : sd | 0;
+        ctx.fillStyle = scaleColor;
+        ctx.font = `${Math.max(7, Math.floor(r * 0.13))}px system-ui, sans-serif`;
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        majors.forEach((v, i) => {
+          if (sweep >= 359.5 && i === majors.length - 1 && majors.length > 1 && Math.abs(frac(v) - 1) < 1e-9) return;
+          const [px, py] = pt(angle(v), inner - r * 0.27);
+          ctx.fillText(fmt(v, decimals), px, py);
+        });
+        // indicatori aggiuntivi (sotto la lancetta principale)
+        for (const p of pointers) {
+          const pv = p.tag ? num(good(p.tag)) : p.value;
+          if (pv === null || pv === undefined) continue;
+          const a = angle(pv);
+          ctx.fillStyle = ctx.strokeStyle = p.color;
+          if (p.shape === "needle") { needle(ctx, cx, cy, a, r * 0.78, Math.max(2, r * 0.045), p.color); continue; }
+          if (p.shape === "line") {
+            const [ix, iy] = pt(a, ring - thick / 2 - r * 0.14), [ox, oy] = pt(a, ring + thick / 2 + r * 0.02);
+            ctx.lineWidth = Math.max(2, r * 0.03); ctx.beginPath(); ctx.moveTo(ix, iy); ctx.lineTo(ox, oy); ctx.stroke();
+            continue;
+          }
+          if (p.shape === "dot") {
+            const [dx, dy] = pt(a, ring);
+            ctx.beginPath(); ctx.arc(dx, dy, Math.max(3, thick * 0.6), 0, Math.PI * 2); ctx.fill();
+            ctx.lineWidth = 1; ctx.strokeStyle = "#111"; ctx.stroke();
+            continue;
+          }
+          const [tx, ty] = pt(a, ring + thick / 2), [bx, by] = pt(a, ring + thick / 2 + r * 0.12);
+          const side = r * 0.06, nx = Math.sin(rad(a)) * side, ny = Math.cos(rad(a)) * side;
+          ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(bx + nx, by + ny); ctx.lineTo(bx - nx, by - ny); ctx.closePath(); ctx.fill();
+        }
+        if (showValue) {
+          ctx.font = `bold ${Math.max(8, Math.floor(r * 0.2))}px system-ui, sans-serif`;
+          ctx.fillStyle = stale ? STALE : TEXT;
+          ctx.fillText(value === null ? "—" : `${fmt(value, prop(s, "decimals", 1))} ${unitOf(s)}`.trim(), cx, cy + r * (valueBox[0] + valueBox[1]) / 2);
+        }
+        if (style === "needle" || style === "needle_arc") {
+          needle(ctx, cx, cy, angle(value !== null ? value : lo), r * 0.82, Math.max(3, r * 0.07), stale ? STALE : prop(s, "needle_color", "#e74c3c"));
+          ctx.beginPath(); ctx.arc(cx, cy, Math.max(3, r * 0.08), 0, Math.PI * 2);
+          ctx.fillStyle = "#5a6470"; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = "#111"; ctx.stroke();
+        }
+        if (legend.length) {
+          ctx.font = `${Math.floor(legendH * 0.8)}px system-ui, sans-serif`;
+          ctx.textAlign = "left";
+          let lx = ax;
+          const ly = s.height - 4 - legendH / 2;
+          for (const p of legend) {
+            const pv = p.tag ? num(good(p.tag)) : p.value;
+            const text = `${p.label} ${pv === null || pv === undefined ? "—" : fmt(pv, prop(s, "decimals", 1))}`;
+            ctx.fillStyle = p.color; ctx.fillRect(lx, ly - 4, 8, 8); lx += 11;
+            ctx.fillStyle = MUTED; ctx.fillText(text, lx, ly); lx += ctx.measureText(text).width + 10;
+          }
+        }
+        ctx.textAlign = "start";
+      };
+    },
+
+    trend(view) {
+      const getCtx = canvasFor(view);
+      const s = view.spec;
+      const series = prop(s, "series", []);
+      const span = Math.max(10, num(prop(s, "span_s", 600)) || 600);
+      const data = {};
+      for (const se of series) { view.tags.push(se.tag); data[se.tag] = []; }
+      let lastSeen = {};
+      const load = async () => {
+        try {
+          const response = await fetch(`/api/history?seconds=${span}&tags=${encodeURIComponent(series.map((x) => x.tag).join(","))}`, { credentials: "same-origin" });
+          if (!response.ok) return;
+          const body = await response.json();
+          for (const [name, points] of Object.entries(body.history || {})) {
+            const live = data[name] || [];
+            const first = live.length ? live[0][0] : Infinity;
+            data[name] = points.filter((p) => p[0] < first).concat(live);
+          }
+          view.update();
+        } catch (e) { /* storico non disponibile: solo valori in diretta */ }
+      };
+      load();
+      view.draw = () => {
+        const now = Date.now() / 1000;
+        for (const se of series) {
+          const v = tagValue(se.tag);
+          const n = v && v[1] ? num(v[0]) : null;
+          const ts = v && v[2] ? v[2] : null;
+          if (n !== null && ts && ts !== lastSeen[se.tag]) { data[se.tag].push([ts, n]); lastSeen[se.tag] = ts; }
+          const arr = data[se.tag];
+          while (arr.length > 2 && arr[1][0] < now - span) arr.shift();
+        }
+        const ctx = getCtx();
+        const W = s.width, H = s.height;
+        roundRect(ctx, 0, 0, W, H, 4);
+        ctx.fillStyle = prop(s, "background", "#141a1f"); ctx.fill();
+        const legendH = prop(s, "show_legend", true) ? 16 : 0;
+        const capH = s.label ? 16 : 0;
+        ctx.font = "11px system-ui, sans-serif"; ctx.textBaseline = "middle";
+        if (capH) { ctx.fillStyle = MUTED; ctx.fillText(s.label, 6, 9); }
+        let ymin = num(prop(s, "y_min", null)), ymax = num(prop(s, "y_max", null));
+        if (ymin === null || ymax === null) {
+          let a = Infinity, b = -Infinity;
+          for (const se of series) for (const [, v] of data[se.tag]) { a = Math.min(a, v); b = Math.max(b, v); }   // compreso il valore che entra da sinistra
+          if (!Number.isFinite(a)) { a = 0; b = 100; }
+          if (a === b) { a -= 1; b += 1; }
+          const pad = (b - a) * 0.05;
+          if (ymin === null) ymin = a - pad;
+          if (ymax === null) ymax = b + pad;
+        }
+        if (ymax <= ymin) ymax = ymin + 1;
+        const left = 46, right = W - 8, top = capH + 6, bottom = H - legendH - 18;
+        if (right - left < 20 || bottom - top < 20) return;
+        const X = (t) => left + ((t - (now - span)) / span) * (right - left);
+        const Y = (v) => bottom - ((v - ymin) / (ymax - ymin)) * (bottom - top);
+        const step = niceStep(ymax - ymin, 5), dec = stepDecimals(step);
+        ctx.strokeStyle = "#2b3138"; ctx.lineWidth = 1; ctx.fillStyle = MUTED; ctx.textAlign = "right";
+        for (const v of ticks(ymin, ymax, step)) {
+          ctx.beginPath(); ctx.moveTo(left, Y(v)); ctx.lineTo(right, Y(v)); ctx.stroke();
+          ctx.fillText(fmt(v, dec), left - 4, Y(v));
+        }
+        ctx.textAlign = "center";
+        const tstep = niceTime(span);
+        for (let t = Math.ceil((now - span) / tstep) * tstep; t <= now; t += tstep) {
+          ctx.beginPath(); ctx.moveTo(X(t), top); ctx.lineTo(X(t), bottom); ctx.stroke();
+          const d = new Date(t * 1000);
+          ctx.fillText(d.toLocaleTimeString([], span > 3600 ? { hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit", second: "2-digit" }), X(t), bottom + 9);
+        }
+        ctx.save();
+        ctx.beginPath(); ctx.rect(left, top, right - left, bottom - top); ctx.clip();
+        ctx.lineWidth = num(prop(s, "line_width", 1.5)) || 1.5;
+        for (const se of series) {
+          const arr = data[se.tag];
+          if (!arr.length) continue;
+          ctx.strokeStyle = se.color; ctx.beginPath();
+          arr.forEach(([t, v], i) => {     // a gradini, come i valori di un PLC
+            if (i === 0) ctx.moveTo(X(t), Y(v));
+            else { ctx.lineTo(X(t), Y(arr[i - 1][1])); ctx.lineTo(X(t), Y(v)); }
+          });
+          ctx.lineTo(X(now), Y(arr[arr.length - 1][1]));
+          ctx.stroke();
+        }
+        ctx.restore();
+        if (legendH) {
+          ctx.textAlign = "left";
+          let lx = left;
+          for (const se of series) {
+            const v = tagValue(se.tag);
+            const unit = state.tags[se.tag] ? state.tags[se.tag].unit : "";
+            const text = `${se.label || se.tag}: ${v ? fmt(v[0], 2) : "—"} ${unit || ""}`.trim();
+            ctx.fillStyle = se.color; ctx.fillRect(lx, H - 12, 10, 3); lx += 14;
+            ctx.fillStyle = TEXT; ctx.fillText(text, lx, H - 10); lx += ctx.measureText(text).width + 14;
+          }
+        }
+        ctx.textAlign = "start";
+      };
+      const timer = setInterval(() => view.update(), 1000);
+      const destroy = view.destroy;
+      view.destroy = () => { clearInterval(timer); destroy(); };
+    },
+
+    rect: shape, ellipse: shape, polygon: shape, line: shape,
+  };
+
+  function needle(ctx, cx, cy, a, length, width, color) {
+    const rad = (a * Math.PI) / 180;
+    const tx = cx + length * Math.cos(rad), ty = cy - length * Math.sin(rad);
+    const nx = Math.sin(rad) * width / 2, ny = Math.cos(rad) * width / 2;
+    const bx = cx - length * 0.12 * Math.cos(rad), by = cy + length * 0.12 * Math.sin(rad);
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(bx + nx, by + ny); ctx.lineTo(bx - nx, by - ny); ctx.closePath(); ctx.fill();
+  }
+
+  function niceStep(span, target) {
+    if (!(span > 0) || !Number.isFinite(span)) return 1;
+    const raw = span / target, mag = 10 ** Math.floor(Math.log10(raw));
+    for (const m of [1, 2, 2.5, 5, 10]) if (m * mag >= raw) return m * mag;
+    return 10 * mag;
+  }
+  function stepDecimals(step) {
+    for (let d = 0; d < 5; d++) { const x = step * 10 ** d; if (Math.abs(x - Math.round(x)) < 1e-6) return d; }
+    return 4;
+  }
+  function ticks(lo, hi, step) {
+    if (!(step > 0) || hi <= lo || (hi - lo) / step > 200) return [];
+    const out = [];
+    for (let n = Math.ceil(lo / step - 1e-9); n * step <= hi + step * 1e-9; n++) out.push(Math.round(n * step * 1e10) / 1e10 + 0);   // + 0: niente «-0»
+    return out;
+  }
+  function niceTime(span) {
+    for (const s of [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400]) if (span / s <= 6) return s;
+    return 86400 * Math.ceil(span / 86400 / 6);
+  }
+  function fraction(value, lo, hi) {
+    const v = num(value), a = num(lo), b = num(hi);
+    if (v === null || a === null || b === null || a === b) return null;
+    return Math.max(0, Math.min(1, (v - a) / (b - a)));
+  }
+  function colorLevel(levels, value) {
+    const v = num(value);
+    const valid = (levels || []).filter((l) => l && num(l.value) !== null).sort((a, b) => num(a.value) - num(b.value));
+    if (v === null || !valid.length) return null;
+    let chosen = valid[0];
+    for (const l of valid) if (v >= num(l.value)) chosen = l;
+    return chosen;
+  }
+
+  // forme grafiche con animazioni (SVG)
+  function shape(view) {
+    const s = view.spec;
+    const anim = (s.props && s.props.anim) || {};
+    for (const entry of Object.values(anim)) if (entry && entry.tag) view.tags.push(entry.tag);
+    const root = svg("svg", { width: s.width, height: s.height }, view.node);
+    const touch = anim.touch || {};
+    if (touch.macro || touch.page) {
+      view.node.classList.add("touch");
+      root.addEventListener("click", async () => {
+        if (touch.page) {
+          const page = state.pages[touch.page];
+          if (page && !page.popup) showPage(touch.page); else command(view, "navigate");
+        } else if (touch.macro) {
+          const macro = state.macros[touch.macro];
+          if (!canWrite()) { toast("Il tuo utente può solo visualizzare", true); return; }
+          if (macro && macro.confirm && !(await confirmDialog(macro.confirm))) return;
+          command(view, "macro");
+        }
+      });
+    }
+    const animValue = (key) => {
+      const entry = anim[key];
+      if (!entry || !entry.tag) return null;
+      return good(entry.tag);
+    };
+    const lw = () => Math.max(0, num(prop(s, "line_width", s.type === "line" ? 4 : 2)) ?? 2);
+    view.draw = () => {
+      root.textContent = "";
+      // geometria animata, relativa al riquadro dell'oggetto
+      let x = 0, y = 0, w = s.width, h = s.height, angle = 0;
+      for (const [key, horizontal] of [["width", true], ["height", false]]) {
+        const e = anim[key] || {};
+        const f = fraction(animValue(key), e.min ?? 0, e.max ?? 100);
+        if (f === null) continue;
+        const from = num(e.from) ?? 0, to = num(e.to ?? 100) ?? 0;
+        const pct = from + f * (to - from);
+        const anchor = String(e.anchor || (horizontal ? "left" : "top"));
+        if (horizontal) {
+          const nw = Math.max(1, (s.width * pct) / 100);
+          x += { center: (s.width - nw) / 2, right: s.width - nw }[anchor] || 0; w = nw;
+        } else {
+          const nh = Math.max(1, (s.height * pct) / 100);
+          y += { middle: (s.height - nh) / 2, bottom: s.height - nh }[anchor] || 0; h = nh;
+        }
+      }
+      for (const key of ["x", "y"]) {
+        const e = anim[key] || {};
+        const f = fraction(animValue(key), e.min ?? 0, e.max ?? 100);
+        if (f !== null) { const off = f * (num(e.offset ?? 100) ?? 0); if (key === "x") x += off; else y += off; }
+      }
+      const re = anim.rotation || {};
+      const fr = fraction(animValue("rotation"), re.min ?? 0, re.max ?? 100);
+      if (fr !== null) { const a0 = num(re.from) ?? 0, a1 = num(re.to ?? 360) ?? 0; angle = a0 + fr * (a1 - a0); }
+      const px = x + w * (num(re.cx) ?? 0.5), py = y + h * (num(re.cy) ?? 0.5);
+      // colori
+      let fill = s.type === "line" ? null : prop(s, "fill", null);
+      let line = prop(s, "line", null);
+      let blink = false;
+      const ce = anim.color;
+      if (ce && ce.tag) {
+        const level = colorLevel(ce.levels, animValue("color"));
+        if (!level) { fill = fill ? STALE : null; line = line ? STALE : null; }
+        else {
+          if (level.fill && s.type !== "line") fill = level.fill;
+          if (level.line) line = level.line;
+          blink = Boolean(level.blink);
+        }
+      }
+      view.blinking = blink;
+      const opacity = Math.max(0, Math.min(1, num(prop(s, "opacity", 1)) ?? 1)) * (blink && !state.blinkOn ? 0.25 : 1);
+      const g = svg("g", { opacity, transform: angle ? `rotate(${angle} ${px} ${py})` : null }, root);
+      const width = lw();
+      const arrow = s.type === "line" ? String(prop(s, "arrow", "none")) : "none";
+      const pad = s.type === "line" && arrow !== "none" ? Math.max(1, width) * 1.5 : line ? width / 2 : 0;
+      const rx = x + pad, ry = y + pad, rw = Math.max(0, w - 2 * pad), rh = Math.max(0, h - 2 * pad);
+      const points = (prop(s, "points", []) || []).map(([a, b]) => [rx + a * rw, ry + b * rh]);
+      const closed = s.type === "polygon" && prop(s, "closed", true);
+      const makePath = (parent, attrs) => {
+        if (s.type === "rect") {
+          const r = Math.max(0, prop(s, "radius", 0) | 0);
+          return svg("rect", { x: rx, y: ry, width: rw, height: rh, rx: r, ry: r, ...attrs }, parent);
+        }
+        if (s.type === "ellipse") return svg("ellipse", { cx: rx + rw / 2, cy: ry + rh / 2, rx: rw / 2, ry: rh / 2, ...attrs }, parent);
+        if (points.length < 2) return null;
+        return svg(closed ? "polygon" : "polyline", { points: points.map((p) => p.join(",")).join(" "), ...attrs }, parent);
+      };
+      const stroke = line && width > 0 ? line : "none";
+      const dash = { dash: `${width * 4} ${width * 2}`, dot: `${width} ${width * 2}`, dashdot: `${width * 4} ${width * 2} ${width} ${width * 2}` }[prop(s, "line_style", "solid")];
+      makePath(g, { fill: fill || "none", stroke: "none" });
+      const fe = anim.fill;
+      if (fe) {
+        const f = fraction(animValue("fill"), fe.min ?? 0, fe.max ?? 100);
+        if (f) {
+          const id = "c" + Math.random().toString(36).slice(2);
+          const clip = svg("clipPath", { id }, svg("defs", {}, g));
+          const dir = String(fe.direction || "up");
+          const cr = dir === "up" ? [rx, ry + rh * (1 - f), rw, rh * f] : dir === "down" ? [rx, ry, rw, rh * f]
+            : dir === "right" ? [rx, ry, rw * f, rh] : [rx + rw * (1 - f), ry, rw * f, rh];
+          svg("rect", { x: cr[0], y: cr[1], width: cr[2], height: cr[3] }, clip);
+          makePath(g, { fill: fe.color || "#3fa7ff", stroke: "none", "clip-path": `url(#${id})` });
+        }
+      }
+      makePath(g, { fill: "none", stroke, "stroke-width": width, "stroke-dasharray": dash || null, "stroke-linejoin": "round", "stroke-linecap": "round" });
+      if (arrow !== "none" && line && points.length >= 2) {
+        const size = Math.max(6, width * 3);
+        const ends = [];
+        if (arrow === "end" || arrow === "both") ends.push([points[points.length - 2], points[points.length - 1]]);
+        if (arrow === "start" || arrow === "both") ends.push([points[1], points[0]]);
+        for (const [before, tip] of ends) {
+          const a = Math.atan2(tip[1] - before[1], tip[0] - before[0]);
+          const l = [tip[0] - size * Math.cos(a - 0.45), tip[1] - size * Math.sin(a - 0.45)];
+          const r = [tip[0] - size * Math.cos(a + 0.45), tip[1] - size * Math.sin(a + 0.45)];
+          svg("polygon", { points: [tip, l, r].map((p) => p.join(",")).join(" "), fill: line }, g);
+        }
+      }
+    };
+  }
+
+  // ---- avvio -------------------------------------------------------------------------------------
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  (async () => {
+    try {
+      const { status, data } = await api("/api/session");
+      if (status === 200) await startSession(data);
+      else showLogin("");
+    } catch (e) {
+      showLogin("Servizio non raggiungibile");
+    }
+  })();
+})();

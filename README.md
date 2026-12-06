@@ -46,6 +46,7 @@ src/
     logging_setup.py   loguru (+ intercettazione del logging di asyncua/aiomysql)
   plc_daemon/          OpcUaTagSource, backoff, PLC simulato, CLI
   tag_logger/          politiche periodic/on_change, coda a lotti, MariaDBStore, migrazioni
+  web_remote/          accesso remoto: servizio HTTPS (aiohttp), utenti/TOTP/sessioni, client web (PWA)
   hmi/                 TagBus, SourceBridge, finestra, editor, editor dei tag, allarmi, trend, immagini, macro (modello, motore, editor)
     widgets/           button, led, numeric_display, numeric_input, bar_gauge, gauge, text, image, multistate, shapes (rect, ellipse, polygon, line), trend, page_button, macro_button
 tests/                 pytest (core, OPC UA end-to-end, logger, HMI offscreen)
@@ -157,10 +158,12 @@ python -m hmi -c config/plant.yaml                           # terminale 3: HMI 
 | `python -m plc_daemon.simulator` | PLC simulati OPC UA: uno per ogni connessione con endpoint locale |
 | `python -m tag_logger [--dry-run]` | logger standalone |
 | `python -m hmi [--project file] [--edit]` | HMI |
+| `python -m web_remote` | accesso remoto alla visualizzazione (HTTPS) |
+| `python -m web_remote utenti aggiungi mario --ruolo operatore` | utenti remoti (anche `elenco`, `password`, `totp`, `ruolo`, `disattiva`, `attiva`, `rimuovi`) |
 
 Tutti accettano `-c <config>`; `--source opcua|mock` usa un unico driver per tutti i tag
 invece delle connessioni di `connections.yaml`. Dopo `pip install` esistono anche
-gli eseguibili `scada-daemon`, `scada-logger`, `scada-hmi`, `scada-opcua-sim`.
+gli eseguibili `scada-daemon`, `scada-logger`, `scada-hmi`, `scada-opcua-sim`, `scada-remote`.
 
 ## Configurazione
 
@@ -492,6 +495,73 @@ lo stato di ogni connessione.
 Un widget con tag in qualità non GOOD (PLC scollegato, nodo inesistente) è mostrato in grigio
 con un badge `!`; il tooltip ne spiega il motivo.
 
+## Accesso remoto
+
+Un servizio separato (`python -m web_remote`) mostra le pagine del progetto HMI in un browser o
+come app installata (PWA: «Aggiungi a schermata Home» / «Installa app»). Serve solo in esercizio:
+le pagine si ridisegnano nel browser dal progetto e dai valori dei tag, e il servizio non ha
+bisogno che l'HMI locale sia aperta (si collega ai PLC da sé, come l'HMI). Se il progetto cambia
+sul disco, i browser collegati lo ricaricano.
+
+**Messa in servizio.**
+
+1. In `plant.yaml`, sezione `remote`: `enabled: true` e le reti ammesse (`allow`).
+2. Creare gli utenti. Ognuno inquadra il codice QR con un'app di autenticazione (Google o
+   Microsoft Authenticator, FreeOTP, Aegis…):
+   ```bash
+   python -m web_remote utenti aggiungi mario --ruolo operatore
+   python -m web_remote utenti aggiungi vera                      # visualizzatore
+   ```
+3. Avviare il servizio con `python -m web_remote`, poi aprire `https://<indirizzo>:8443`.
+   - Senza un certificato configurato se ne genera uno autofirmato (`config/remote_tls/`).
+   - Il browser lo segnala la prima volta: confrontare l'impronta con quella indicata da
+     `python -m web_remote certificato`.
+   - Per un uso stabile conviene un certificato della propria CA (`certificate`, `private_key`).
+
+**Ruoli.**
+
+- *Visualizzatore*: vede pagine, valori, trend e allarmi; non comanda nulla.
+- *Operatore*: inoltre usa pulsanti, inserimenti numerici e macro. Prima del comando chiede le
+  stesse conferme dell'HMI.
+
+Da remoto partono solo le macro avviate da un pulsante o da un tocco. Gli eventi e le macro di
+apertura e chiusura delle pagine restano dell'HMI locale. Il riconoscimento degli allarmi resta
+sull'HMI locale.
+
+**Sicurezza.**
+
+- Trasporto e intestazioni:
+  - solo HTTPS, con TLS 1.2 o superiore;
+  - HSTS e una Content-Security-Policy senza script inline;
+  - pagina non incorporabile in altri siti, nessun Referer inviato.
+- Rete:
+  - richieste accettate solo dalle reti in `allow`; per impostazione predefinita le reti private
+    e la VPN, rifiutato tutto il resto;
+  - **non** esporre la porta direttamente su Internet: usare una VPN, oppure un proxy inverso
+    con `trusted_proxies`.
+- Login:
+  - username, password (almeno 12 caratteri, salvata in hash scrypt) e codice TOTP, obbligatorio
+    per tutti;
+  - la risposta è sempre generica e ritardata;
+  - dopo `lockout.attempts` errori, utente e IP restano bloccati per `lockout.minutes`;
+  - un codice TOTP non si può riusare.
+- Sessione:
+  - cookie `__Host-` Secure, HttpOnly, SameSite=Strict;
+  - token anti-CSRF sulle richieste e sul WebSocket, con controllo dell'origine;
+  - uscita automatica dopo `idle_minutes` senza azioni dell'utente e dopo `max_session_hours`;
+  - se cambiano password, TOTP o ruolo, o se l'utente è disattivato, le sessioni aperte si
+    chiudono entro pochi secondi.
+- Comandi:
+  - il browser indica solo pagina, oggetto e azione; il server ricava il tag dalla definizione
+    dell'oggetto;
+  - il server controlla il ruolo, che l'oggetto non sia nascosto o disattivato, che il tag sia
+    scrivibile e che il valore rispetti i limiti;
+  - un tasto a pressione mantenuta torna a FALSE al rilascio, alla disconnessione o dopo 10 s.
+- Registro: ogni accesso (anche fallito), comando, comando rifiutato e uscita va in
+  `logs/remote_audit.log` (JSON, una riga per evento) con utente, IP e ora.
+- File: si servono solo le immagini usate dal progetto.
+- Cache dell'app: l'app installata conserva solo l'interfaccia, mai dati o credenziali.
+
 ## Estendere
 
 - **Nuovo driver** (Modbus, S7 nativo, altro server): per un protocollo a polling, sottoclasse di
@@ -531,7 +601,7 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 250 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 267 test (i 4 del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
@@ -557,7 +627,10 @@ heartbeat, NMT, SYNC). Nessuno è ancora stato provato su hardware reale.
   c'è solo per OPC UA (per gli altri driver gli indirizzi si scrivono o si importano da Excel); le
   modifiche multiple si fanno con esporta → Excel → importa.
 - Il trend non ha zoom né scorrimento nel passato oltre l'intervallo scelto, né esportazione dei dati.
-- La scrittura da HMI non ha autenticazione operatore né audit su DB (le scritture vanno nel log applicativo).
+- La scrittura dall'HMI locale non ha autenticazione operatore né audit su DB (le scritture vanno
+  nel log applicativo); quelle da accesso remoto sono autenticate e registrate in `remote_audit.log`.
+- L'accesso remoto non riconosce gli allarmi e non modifica il progetto; i trend mostrano lo
+  storico MariaDB e i valori ricevuti dall'avvio del servizio.
 
 ## Licenza
 

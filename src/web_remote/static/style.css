@@ -1,0 +1,80 @@
+:root { --bg:#1b2026; --panel:#232a31; --text:#e6e6e6; --muted:#8a949e; --border:#39424c; --accent:#2e86de; --error:#e74c3c; }
+* { box-sizing:border-box; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px system-ui, "Segoe UI", Roboto, sans-serif; }
+.hidden { display:none !important; }
+button { font:inherit; color:#fff; background:var(--accent); border:1px solid #56606b; border-radius:4px; padding:6px 12px; cursor:pointer; }
+button.secondary { background:#3b4450; }
+button:disabled { background:#2b3138; color:#6c757d; cursor:default; }
+input, select { font:inherit; color:var(--text); background:#141a1f; border:1px solid var(--border); border-radius:4px; padding:6px 8px; }
+
+/* login */
+.login { display:flex; align-items:center; justify-content:center; min-height:100%; padding:16px; }
+.login-box { width:min(360px, 100%); background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:24px; display:flex; flex-direction:column; gap:12px; }
+.login-box h1 { margin:0; font-size:20px; text-align:center; }
+.login-logo { width:56px; height:56px; align-self:center; }
+.login-box label { display:flex; flex-direction:column; gap:4px; color:var(--muted); font-size:12px; }
+.login-box input { font-size:16px; color:var(--text); }
+.login-sub { margin:0; color:#f39c12; text-align:center; font-size:13px; min-height:1em; }
+.login-error { margin:0; color:var(--error); min-height:1.2em; text-align:center; }
+
+/* applicazione */
+.app { display:flex; flex-direction:column; height:100%; }
+.bar { display:flex; align-items:center; gap:8px; padding:6px 10px; background:var(--panel); border-bottom:1px solid var(--border); flex:none; }
+.bar-title { font-weight:bold; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:30vw; }
+.bar-spacer { flex:1; }
+.bar-button { padding:4px 10px; background:#3b4450; }
+.user { color:var(--muted); font-size:12px; white-space:nowrap; }
+.badge { background:#3b4450; min-width:34px; padding:3px 8px; border-radius:12px; font-weight:bold; }
+.badge.active { background:var(--error); }
+.badge.unacked { animation:blink 1s steps(2) infinite; }
+.conn { width:10px; height:10px; border-radius:50%; background:#6c757d; flex:none; }
+.conn.ok { background:#2ecc40; }
+.conn.bad { background:var(--error); }
+@keyframes blink { 50% { opacity:.35; } }
+.viewport { flex:1; overflow:hidden; position:relative; }
+.viewport.scroll { overflow:auto; }
+.page { position:absolute; left:0; top:0; transform-origin:0 0; overflow:hidden; }
+
+/* oggetti */
+.w { position:absolute; overflow:visible; }
+.w.disabled { opacity:.5; pointer-events:none; }
+.w canvas, .w svg { position:absolute; left:0; top:0; }
+.w svg { overflow:visible; }
+.w-button { width:100%; height:100%; padding:2px 4px; font-weight:bold; border-radius:4px; color:#fff; touch-action:none; user-select:none; -webkit-user-select:none; }
+.w-text { width:100%; height:100%; display:flex; padding:2px 4px; overflow:hidden; border-radius:3px; }
+.w-text span { display:block; width:100%; }
+.w-num { width:100%; height:100%; display:flex; flex-direction:column; padding:2px 6px; background:#141a1f; border:1px solid var(--border); border-radius:4px; }
+.w-caption { color:var(--muted); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.w-num-value { flex:1; display:flex; align-items:center; justify-content:flex-end; font-weight:bold; font-family:monospace; white-space:nowrap; }
+.w-input { width:100%; height:100%; display:flex; flex-direction:column; gap:2px; }
+.w-input-row { flex:1; display:flex; gap:4px; min-height:0; }
+.w-input-row input { flex:1; min-width:0; text-align:right; }
+.w-input-row button { padding:0 10px; }
+.w-ms { width:100%; height:100%; display:flex; align-items:center; overflow:hidden; padding:2px 6px; background-repeat:no-repeat; background-position:center; }
+.w-ms span { width:100%; }
+.w-image { width:100%; height:100%; }
+.touch { cursor:pointer; }
+
+/* allarmi */
+.alarms { position:absolute; right:8px; top:48px; width:min(640px, calc(100% - 16px)); max-height:60vh; overflow:auto; background:var(--panel); border:1px solid var(--border); border-radius:6px; z-index:50; box-shadow:0 6px 20px rgba(0,0,0,.5); }
+.alarms-head { display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-bottom:1px solid var(--border); }
+.alarms table { width:100%; border-collapse:collapse; font-size:13px; }
+.alarms th, .alarms td { text-align:left; padding:4px 8px; border-bottom:1px solid #2b3138; }
+.alarms tr.active td { color:#ff8a80; }
+.alarms tr.unacked td:first-child { font-weight:bold; }
+.x { background:none; border:none; font-size:20px; padding:0 6px; line-height:1; }
+
+/* pop-up */
+.popup { position:absolute; z-index:40; background:var(--panel); border:1px solid #56606b; border-radius:6px; box-shadow:0 8px 28px rgba(0,0,0,.6); display:flex; flex-direction:column; overflow:hidden; }
+.popup-head { display:flex; align-items:center; gap:8px; padding:4px 4px 4px 10px; background:#2b3138; cursor:move; touch-action:none; user-select:none; -webkit-user-select:none; }
+.popup-head span { flex:1; font-weight:bold; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.popup-body { position:relative; overflow:hidden; }
+
+/* messaggi e conferme */
+.toasts { position:fixed; left:50%; bottom:16px; transform:translateX(-50%); display:flex; flex-direction:column; gap:6px; z-index:100; width:min(520px, calc(100% - 24px)); }
+.toast { background:#2b3138; border:1px solid var(--border); border-radius:6px; padding:8px 12px; box-shadow:0 4px 14px rgba(0,0,0,.5); }
+.toast.error { border-color:var(--error); color:#ffb3ab; }
+.dialog { position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; z-index:90; padding:16px; }
+.dialog-box { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:18px; width:min(400px, 100%); }
+.dialog-box p { margin:0 0 16px; white-space:pre-wrap; }
+.dialog-buttons { display:flex; justify-content:flex-end; gap:8px; }
