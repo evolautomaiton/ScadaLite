@@ -52,15 +52,23 @@ endpoint_host_port() {
     echo "${url%%:*} ${url##*:}"
 }
 
-opcua_endpoints() {  # "nome endpoint" per ogni connessione OPC UA (connections.yaml)
+plc_endpoints() {  # "etichetta nome host:porta" per ogni connessione a un PLC (connections.yaml)
     PYTHONPATH="$ROOT/src" "$PY" - "$CONFIG" <<'PYEOF' 2>/dev/null
 import sys
 from scada_core.config import ConfigFile
 from scada_core.connections import driver_settings, load_connections
 config = ConfigFile.load(sys.argv[1])
 for spec in load_connections(config):
+    s = driver_settings(config, spec)
     if spec.driver == "opcua":
-        print(spec.name, driver_settings(config, spec).get("endpoint", ""))
+        hp = str(s.get("endpoint", "")).split("://", 1)[-1].split("/", 1)[0]
+        print("OPC-UA", spec.name, hp)
+    elif spec.driver == "rockwell":
+        host = str(s.get("host") or str(s.get("path", "")).split("/", 1)[0])
+        print("Rockwell", spec.name, f"{host}:44818")
+    elif spec.driver == "omron":
+        proto = "TCP" if str(s.get("protocol", "udp")).lower() == "tcp" else "UDP"
+        print(f"Omron-{proto}", spec.name, f"{s.get('host', '')}:{s.get('port') or 9600}")
 PYEOF
 }
 
@@ -159,16 +167,17 @@ cmd_status() {
             printf "  ${RED}○${RESET} %-16s fermo\n" "${LABEL[$name]}"
         fi
     done
-    local name url hp
-    while read -r name url; do
+    local kind name hp
+    while read -r kind name hp; do
         [[ -z "$name" ]] && continue
-        hp="${url#*://}"; hp="${hp%%/*}"
-        if port_open "${hp%%:*}" "${hp##*:}"; then
-            echo "  OPC UA  $name ($hp) raggiungibile"
+        if [[ "$kind" == Omron-UDP ]]; then
+            echo "  ${kind/-/ }  $name ($hp) UDP: verificare con «Prova connessione» nell'editor"
+        elif port_open "${hp%%:*}" "${hp##*:}"; then
+            echo "  ${kind/-/ }  $name ($hp) raggiungibile"
         else
-            echo "  OPC UA  $name ($hp) ${RED}non raggiungibile${RESET}"
+            echo "  ${kind/-/ }  $name ($hp) ${RED}non raggiungibile${RESET}"
         fi
-    done < <(opcua_endpoints)
+    done < <(plc_endpoints)
     if port_open "${DB_HOST:-127.0.0.1}" 3306; then echo "  MariaDB ${DB_HOST:-127.0.0.1}:3306 raggiungibile"; else echo "  MariaDB ${DB_HOST:-127.0.0.1}:3306 ${RED}non raggiungibile${RESET}"; fi
 }
 

@@ -1,6 +1,7 @@
 # scada-lite
 
-Framework SCADA leggero e modulare in Python: **daemon OPC UA** verso PLC Siemens S7-1500,
+Framework SCADA leggero e modulare in Python: **daemon** verso PLC Siemens S7-1500 (OPC UA),
+Rockwell/Allen-Bradley (EtherNet/IP) e Omron (FINS),
 **logger storico su MariaDB** e **HMI configurabile** PySide6. I tre sottosistemi sono
 indipendenti e comunicano solo attraverso l'interfaccia `TagSource`.
 
@@ -141,12 +142,66 @@ d'ambiente: `PLC_ENDPOINT`, `PLC2_ENDPOINT`, `PLC_USER`, `PLC_PASSWORD`, `DB_HOS
 
 ### Connessioni (`connections.yaml`)
 
-Una voce per PLC (o driver), con `name`, `driver` (`opcua`, `mock`), `description` e le
+Una voce per PLC (o driver), con `name`, `driver` (`opcua`, `rockwell`, `omron`, `mock`), `description` e le
 impostazioni del driver: per OPC UA `endpoint`, `poll_ms` (intervallo di aggiornamento della
 connessione), `username`, `password`, `timeout_s`, `security_policy`. Ciò che non è indicato
 viene dalla sezione `opcua` di `plant.yaml` (certificati, riconnessione...). Ogni connessione ha
 la propria sessione e riconnessione: un PLC spento non ferma gli altri. Se il file non esiste vale
 la configurazione storica (una connessione `plc` con la sezione `opcua`).
+
+```yaml
+connections:
+- name: linea1            # CompactLogix
+  driver: rockwell
+  host: 192.168.1.10
+  family: logix           # logix | micro800 | slc
+  poll_ms: 250
+- name: pressa            # Omron CJ2M
+  driver: omron
+  host: 192.168.250.1
+  protocol: udp           # udp | tcp
+```
+
+#### Rockwell / Allen-Bradley (EtherNet/IP)
+
+Basato sulla libreria [pycomm3](https://github.com/ottowayi/pycomm3) (`pip install pycomm3`, già
+tra le dipendenze). Impostazioni: `host`, `family`, `slot` (ControlLogix: slot della CPU, default 0),
+`path` (percorso CIP completo per il routing tra moduli, es. `10.0.0.5/bp/2/enet/192.168.1.20/bp/0`),
+`poll_ms`, `timeout_s`.
+
+| Famiglia | PLC | Indirizzo (`node_id`) |
+|---|---|---|
+| `logix` | ControlLogix, CompactLogix, GuardLogix | nome del tag: `Motor_Start`, `Program:MainProgram.Speed`, `Recipe.Temp`, `Values[3]`, `Status.5` (bit di un DINT) |
+| `micro800` | Micro820/850/870 | nome del tag globale |
+| `slc` | SLC 500, MicroLogix 1100/1400, PLC-5 | file dati: `N7:0`, `F8:2`, `B3:0/5`, `T4:0.ACC`, `ST9:0` |
+
+All'apertura il driver scarica dal PLC le definizioni dei tag (i tag di programma solo se la
+tabella ne usa); le letture di molti tag vanno in un'unica richiesta multipla.
+
+#### Omron (FINS)
+
+Protocollo FINS su UDP (porta 9600, il più comune) o TCP, implementato senza librerie esterne.
+Vale per CJ, CS, CP e NJ/NX (su NJ/NX le variabili vanno mappate su aree di memoria, es. `D`).
+Impostazioni: `host`, `protocol`, `port`, `dest_node`/`source_node` (vuoti = ultimo numero degli
+IP), `dest_net`, `word_order`, `poll_ms`, `timeout_s`.
+
+| Indirizzo | Significato |
+|---|---|
+| `D100`, `D100.05` | parola / bit dell'area DM |
+| `CIO10`, `10.01` | parola / bit CIO |
+| `W20`, `H5`, `A200` | aree Work, Holding, Auxiliary (anche `.bit`) |
+| `E0_100` | parola 100 del banco EM 0 (banchi 0–C) |
+| `T5`, `C5` | valore attuale di timer e contatori |
+| `D200[20]` | stringa di 20 caratteri da D200 |
+
+Il numero di parole segue il tipo del tag (`Int`/`Word` 1, `DInt`/`Real` 2, `LReal` 4); nei valori
+su più parole la parola bassa è al primo indirizzo (`word_order: high_first` per l'ordine opposto).
+Le letture di tag vicini della stessa area sono unite in un solo blocco.
+
+Entrambi i driver leggono a polling solo i tag in uso (per gruppi di `poll_ms`), notificano solo le
+variazioni, rileggono subito un tag appena scritto e si riconnettono con backoff esponenziale; un
+indirizzo errato rende BAD solo quel tag. L'editor delle connessioni ha la «Prova connessione»
+(modello e firmware del PLC).
 
 Un nuovo driver (es. Modbus TCP) si aggiunge con `register_connection_driver()` (sorgente) e
 `register_driver()` (campi e validazione degli indirizzi per l'editor).
@@ -315,9 +370,11 @@ con un badge `!`; il tooltip ne spiega il motivo.
 
 ## Estendere
 
-- **Nuovo driver** (Modbus, S7 nativo, altro server): sottoclasse di `BaseTagSource` che
-  implementa `start/stop/read_tag/write_tag` e chiama `self._dispatch(TagValue)`; poi
-  `register_source("modbus", "pacchetto.modulo:Classe.from_config")`.
+- **Nuovo driver** (Modbus, S7 nativo, altro server): per un protocollo a polling, sottoclasse di
+  `PollingTagSource` (`plc_daemon/polling.py`) che implementa `_open/_close/_read/_write`
+  (riconnessione, gruppi di polling e notifiche sono già gestiti); altrimenti sottoclasse di
+  `BaseTagSource` che implementa `start/stop/read_tag/write_tag` e chiama `self._dispatch(TagValue)`.
+  Poi `register_connection_driver()` e `register_driver()`.
 - **Nuovo widget**: sottoclasse di `HmiWidget` con `type_name`, decorata con `@register_widget`,
   che implementa `build()` e `on_value()`; poi importarla in `hmi/widgets/__init__.py`.
   Per palette e dialogo proprietà dichiarare `display_name`, `default_size`, `tag_kind`
@@ -344,12 +401,14 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 190 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 210 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
 I test OPC UA avviano un server asyncua in-process e verificano lettura, scrittura, protezione
 dei tag non scrivibili, subscription, tag inesistenti e riconnessione dopo il riavvio del server.
+Il driver Omron è provato contro un PLC FINS simulato (UDP e TCP); il driver Rockwell con una
+pycomm3 finta. Nessuno dei due è ancora stato provato su un PLC reale.
 
 ## Limiti dell'MVP
 
@@ -359,7 +418,8 @@ dei tag non scrivibili, subscription, tag inesistenti e riconnessione dopo il ri
 - L'editor non ha annulla/ripristina né selezione multipla.
 - Gli allarmi sono valutati dall'HMI e lo storico allarmi vale per la sessione: non sono ancora
   registrati su DB dal daemon, né riconosciuti in modo condiviso tra più postazioni.
-- Driver disponibili: OPC UA e simulato. Nell'editor dei tag non c'è ancora la navigazione
+- Driver disponibili: OPC UA, Rockwell EtherNet/IP, Omron FINS e simulato. Per Omron NJ/NX
+  l'accesso per nome di variabile (CIP) non c'è ancora: si usano le variabili mappate in memoria. Nell'editor dei tag non c'è ancora la navigazione
   dello spazio dei nomi OPC UA del PLC (gli indirizzi si scrivono, si compongono con `S7…` o si
   importano da Excel); le modifiche multiple si fanno con esporta → Excel → importa.
 - Il trend non ha zoom né scorrimento nel passato oltre l'intervallo scelto, né esportazione dei dati.

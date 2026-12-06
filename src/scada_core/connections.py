@@ -95,6 +95,47 @@ DRIVERS: dict[str, DriverInfo] = {
         'ns=3;s="DB_HMI"."Variabile"',
         "plc_daemon.client:probe_connection",
     ),
+    "rockwell": DriverInfo(
+        "rockwell",
+        "Rockwell / Allen-Bradley EtherNet/IP (ControlLogix, CompactLogix, Micro800, SLC, MicroLogix)",
+        "Logix e Micro800: nome del tag, es. Motor_Start, Program:MainProgram.Speed, Recipe.Temp, Values[3],"
+        " Status.5 (bit di un DINT). SLC/MicroLogix: indirizzo del file dati, es. N7:0, F8:2, B3:0/5, T4:0.ACC",
+        (
+            DriverField("host", "Indirizzo IP", "str", None, "IP del PLC o del modulo EtherNet/IP (es. 192.168.1.10)"),
+            DriverField("family", "Famiglia", "choice", "logix",
+                        "logix = ControlLogix/CompactLogix · micro800 = Micro820/850/870 · slc = SLC 500/MicroLogix/PLC-5",
+                        ("logix", "micro800", "slc")),
+            DriverField("slot", "Slot CPU", "int", None, "ControlLogix: slot della CPU nel rack (vuoto = 0)"),
+            DriverField("path", "Percorso CIP", "str", None, "facoltativo, sostituisce IP e slot: es. 10.0.0.5/bp/2/enet/192.168.1.20/bp/0"),
+            DriverField("poll_ms", "Polling [ms]", "int", 500, "intervallo di lettura dei tag"),
+            DriverField("timeout_s", "Timeout [s]", "float", 3.0),
+        ),
+        "plc_daemon.rockwell:validate_address",
+        "Motor_Start",
+        "plc_daemon.rockwell:probe_connection",
+    ),
+    "omron": DriverInfo(
+        "omron",
+        "Omron FINS (CJ, CS, CP, NJ/NX con variabili mappate in memoria)",
+        "area e parola, es. D100, D100.05 (bit), CIO10.01 o 10.01, W20, H5, A200, E0_100 (banco EM 0),"
+        " T5 / C5 (valore di timer e contatori), D200[20] (stringa di 20 caratteri)",
+        (
+            DriverField("host", "Indirizzo IP", "str", None, "IP del PLC o della scheda Ethernet (es. 192.168.250.1)"),
+            DriverField("protocol", "Protocollo", "choice", "udp", "FINS su UDP (più comune) o TCP", ("udp", "tcp")),
+            DriverField("port", "Porta", "int", 9600),
+            DriverField("dest_node", "Nodo PLC", "int", None, "vuoto = ultimo numero dell'IP del PLC"),
+            DriverField("source_node", "Nodo PC", "int", None, "vuoto = ultimo numero dell'IP di questo PC (UDP) o assegnato dal PLC (TCP)"),
+            DriverField("dest_net", "Rete FINS", "int", 0, "0 = rete locale"),
+            DriverField("word_order", "Ordine parole", "choice", "low_first",
+                        "valori su 2-4 parole (DINT, REAL…): low_first = parola bassa al primo indirizzo (standard Omron)",
+                        ("low_first", "high_first")),
+            DriverField("poll_ms", "Polling [ms]", "int", 500, "intervallo di lettura dei tag"),
+            DriverField("timeout_s", "Timeout [s]", "float", 2.0),
+        ),
+        "plc_daemon.fins:validate_address",
+        "D100",
+        "plc_daemon.omron:probe_connection",
+    ),
     "mock": DriverInfo(
         "mock",
         "Simulato (senza PLC)",
@@ -155,6 +196,8 @@ def check_connections(specs: list[ConnectionSpec]) -> list[str]:
             endpoint = str(spec.settings.get("endpoint") or "")  # vuoto = quello della sezione opcua
             if endpoint and not endpoint.startswith(("opc.tcp://", "${")):
                 problems.append(f"{spec.name}: endpoint {endpoint!r} non valido (atteso opc.tcp://host:porta)")
+        elif spec.driver in ("rockwell", "omron") and not (spec.settings.get("host") or spec.settings.get("path")):
+            problems.append(f"{spec.name}: manca l'indirizzo IP del PLC")
         poll = spec.settings.get("poll_ms")
         if poll not in (None, ""):
             try:

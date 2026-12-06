@@ -62,6 +62,8 @@ ConnectionFactory = Callable[[TagRegistry, ConfigFile, "ConnectionSpec"], TagSou
 _CONNECTION_FACTORIES: dict[str, Union[str, ConnectionFactory]] = {
     "mock": "scada_core.mock_source:MockTagSource.from_connection",
     "opcua": "plc_daemon.client:OpcUaTagSource.from_connection",
+    "rockwell": "plc_daemon.rockwell:RockwellTagSource.from_connection",
+    "omron": "plc_daemon.omron:OmronFinsTagSource.from_connection",
 }
 
 

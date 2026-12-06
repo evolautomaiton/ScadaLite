@@ -542,6 +542,13 @@ class ConnectionForm(QWidget):
     def _driver_changed(self) -> None:
         if self._loading or self._spec is None:
             return
+        old, new = DRIVERS.get(self._spec.driver), DRIVERS.get(self.driver_combo.currentData())
+        if old is not None and new is not None and old is not new:
+            # impostazioni del driver precedente che il nuovo non usa (es. endpoint OPC UA su Omron)
+            kept = {f.key for f in new.fields}
+            self._spec.settings = {k: v for k, v in self._spec.settings.items() if k in kept or k not in {f.key for f in old.fields}}
+            self._spec.driver = new.name
+            self._build_fields(self._spec)
         self._spec = self.build()
         self._build_fields(self._spec)
         self._changed()
