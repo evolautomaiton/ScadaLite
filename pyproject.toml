@@ -38,6 +38,7 @@ scada-remote = "web_remote.__main__:main"
 
 [project.gui-scripts]
 scada-hmi = "hmi.__main__:main"
+scada-remote-gui = "web_remote.gui:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

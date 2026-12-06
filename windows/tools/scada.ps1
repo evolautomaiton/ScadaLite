@@ -5,6 +5,7 @@
 #   scada restart [opz.]    stop + start
 #   scada status            stato dei processi, OPC UA e MariaDB
 #   scada logs [comp.]      ultime righe dei log e segue quello indicato (daemon | hmi | sim)
+#   scada remoto            finestra «Gestione remota» (utenti e servizio di accesso remoto)
 #
 # Opzioni di start:
 #   --demo       PLC simulato + logger in dry-run (nessun PLC né MariaDB necessari)
@@ -266,8 +267,13 @@ switch ($command) {
     'restart' { Invoke-Stop; Invoke-Start $rest }
     'status'  { Invoke-Status }
     'logs'    { Invoke-Logs $rest }
+    'remoto'  {
+        # pythonw: nessuna finestra della console dietro alla finestra di gestione
+        Start-Process -FilePath (Join-Path $VenvDir 'Scripts\pythonw.exe') -WorkingDirectory $Root `
+            -ArgumentList @('-m', 'web_remote', 'gestione', '-c', "`"$Config`"")
+    }
     default {
-        Get-Content -LiteralPath $PSCommandPath -Encoding UTF8 -TotalCount 19 |
+        Get-Content -LiteralPath $PSCommandPath -Encoding UTF8 -TotalCount 20 |
             ForEach-Object { $_ -replace '^# ?', '' }
         exit 2
     }

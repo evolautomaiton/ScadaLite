@@ -624,6 +624,8 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         self.tags_action = self._add_action(edit_menu, "&Tag e connessioni…", QKeySequence("Ctrl+Shift+T"), self.open_tag_manager)
         self.macros_action = self._add_action(edit_menu, "&Macro…", QKeySequence("Ctrl+M"), self.open_macro_editor)
+        edit_menu.addSeparator()
+        self.remote_action = self._add_action(edit_menu, "Gestione &remota…", QKeySequence(), self.open_remote_manager)
 
         page_menu = self.menuBar().addMenu("&Pagina")
         self.new_page_action = self._add_action(page_menu, "&Nuova pagina…", QKeySequence("Ctrl+T"), self.new_page)
@@ -1026,6 +1028,8 @@ class MainWindow(QMainWindow):
             self.tags_action.setEnabled(self.edit_mode and self.tag_config is not None)
         if hasattr(self, "macros_action"):
             self.macros_action.setEnabled(self.edit_mode)
+        if hasattr(self, "remote_action"):
+            self.remote_action.setEnabled(self.edit_mode and self.tag_config is not None)
         if hasattr(self, "page_actions"):
             index = self.tabs.currentIndex()
             for action in self.page_actions:
@@ -1101,6 +1105,21 @@ class MainWindow(QMainWindow):
             self._refresh_macro_buttons()
             self._mark_dirty()
             self._ensure_subscribed()   # tag nuovi usati dalle macro
+        return True
+
+    # ---- accesso remoto ------------------------------------------------------
+    def open_remote_manager(self) -> bool:
+        """Utenti remoti, avvio/arresto del servizio di accesso remoto e registro delle attività."""
+        if self.tag_config is None or not self.edit_mode:
+            return False
+        try:
+            from web_remote.gui import RemoteManagerDialog
+
+            dialog = RemoteManagerDialog(self.tag_config.config, self)
+        except Exception as exc:  # noqa: BLE001 - configurazione o librerie mancanti
+            QMessageBox.critical(self, "Gestione remota", f"Gestione remota non disponibile: {exc}")
+            return False
+        dialog.exec()
         return True
 
     # ---- tag e connessioni --------------------------------------------------

@@ -273,6 +273,19 @@ def test_tag_manager_needs_edit_mode_and_config(qapp, registry, tag_config):
     assert window.tags_action.isEnabled()
 
 
+def test_remote_manager_menu_needs_edit_mode(qapp, registry, tag_config, monkeypatch):
+    window = MainWindow(TagBus(), registry, HmiProject.load(CONFIG_DIR / "hmi_project.json"), tag_config=tag_config)
+    assert not window.remote_action.isEnabled() and not window.open_remote_manager()
+    window.set_edit_mode(True)
+    assert window.remote_action.isEnabled()
+    pytest.importorskip("web_remote.gui")
+    from web_remote import gui
+
+    opened = []
+    monkeypatch.setattr(gui.RemoteManagerDialog, "exec", lambda self: opened.append(self.remote.port) or 0)
+    assert window.open_remote_manager() and opened == [8443]
+
+
 def test_registry_subset_and_by_connection(registry):
     groups = registry.by_connection("plc1")
     assert [t.name for t in groups["caldaia"]][:2] == ["Boiler_Temp", "Boiler_Setpoint"]

@@ -159,11 +159,12 @@ python -m hmi -c config/plant.yaml                           # terminale 3: HMI 
 | `python -m tag_logger [--dry-run]` | logger standalone |
 | `python -m hmi [--project file] [--edit]` | HMI |
 | `python -m web_remote` | accesso remoto alla visualizzazione (HTTPS) |
+| `python -m web_remote gestione` (o `./scada.sh remoto`) | finestra «Gestione remota»: utenti, avvio/arresto del servizio, registro (anche dall'HMI: Modifica → Gestione remota…) |
 | `python -m web_remote utenti aggiungi mario --ruolo operatore` | utenti remoti (anche `elenco`, `password`, `totp`, `ruolo`, `disattiva`, `attiva`, `rimuovi`) |
 
 Tutti accettano `-c <config>`; `--source opcua|mock` usa un unico driver per tutti i tag
 invece delle connessioni di `connections.yaml`. Dopo `pip install` esistono anche
-gli eseguibili `scada-daemon`, `scada-logger`, `scada-hmi`, `scada-opcua-sim`, `scada-remote`.
+gli eseguibili `scada-daemon`, `scada-logger`, `scada-hmi`, `scada-opcua-sim`, `scada-remote`, `scada-remote-gui`.
 
 ## Configurazione
 
@@ -603,7 +604,7 @@ sull'HMI locale.
 ## Test
 
 ```bash
-pytest                    # 267 test (i 4 del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 273 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 

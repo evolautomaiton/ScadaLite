@@ -515,6 +515,7 @@ def run(config: ConfigFile, remote: RemoteConfig, source: str | None = None) -> 
 
     from .__main__ import ensure_certificate
     from .backend import Backend
+    from .control import clear_pid, stop_requested, write_pid
     from .tls import expires, fingerprint, server_context
 
     setup_logging(config.section("logging"), base_dir=config.base_dir, component="remote")
@@ -561,16 +562,19 @@ def run(config: ConfigFile, remote: RemoteConfig, source: str | None = None) -> 
         runtime.stop()
         return 2
     audit.write("service_start", host=remote.host, port=remote.port)
+    write_pid(config, remote.port)
 
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *_args: app.quit())
-    keepalive = QTimer()           # lascia a Python il modo di gestire i segnali
-    keepalive.timeout.connect(lambda: None)
-    keepalive.start(250)
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_args: app.quit())
+    watchdog = QTimer()            # segnali a Python e richiesta di arresto da «Gestione remota»
+    watchdog.timeout.connect(lambda: stop_requested(config) and app.quit())
+    watchdog.start(500)
     try:
         code = app.exec()
     finally:
         server.stop()
         runtime.stop()
         audit.write("service_stop")
+        clear_pid(config)
     return code

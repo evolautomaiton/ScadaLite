@@ -88,7 +88,56 @@ schermo intero.
 
 ## Parte B — Amministratore: servizio e utenti
 
-I comandi si danno in una **finestra del terminale**, aperta nella cartella di installazione.
+### La finestra «Gestione remota» (il modo più semplice)
+
+Utenti, avvio e arresto del servizio e registro delle attività si gestiscono da una finestra.
+Si apre in tre modi:
+
+- **dall'HMI:** attiva la modalità modifica (Ctrl+E), poi menu **Modifica → Gestione remota…**;
+- **da Windows:** menu **Start → SCADA → SCADA - Gestione remota**;
+- **da terminale:** `./scada.sh remoto` su Linux, `scada remoto` su Windows, oppure
+  `python -m web_remote gestione`.
+
+La finestra ha tre schede.
+
+**Servizio**
+
+- Mostra lo stato del servizio: ● verde attivo, ● grigio fermo.
+- **▶ Avvia servizio** e **■ Ferma servizio** lo accendono e lo spengono.
+  - Il servizio gira in un processo a parte: resta attivo anche se chiudi la finestra o l'HMI.
+  - Fermandolo, gli utenti collegati vengono scollegati.
+- **Tag simulati** serve per provare senza PLC.
+- **Accesso remoto abilitato** accende o spegne l'accesso remoto in `plant.yaml`
+  (`remote.enabled`).
+- L'elenco **Indirizzi** contiene gli indirizzi da comunicare agli utenti. Si copiano con
+  **Copia indirizzo**; con **Apri nel browser** (o doppio clic) si prova subito il collegamento.
+- In basso ci sono porta, reti ammesse, impostazioni di sicurezza e impronta del certificato.
+
+**Utenti**
+
+- **＋ Nuovo utente…**: nome, ruolo e password, scritta due volte. La finestra controlla i
+  requisiti mentre scrivi.
+  - Dopo **Crea utente** compare il **codice QR**, da far inquadrare subito all'utente con la
+    sua app.
+  - Sotto il QR c'è la chiave da inserire a mano, copiabile con **Copia chiave**.
+  - Chiusa quella finestra, il QR non si vede più.
+- Per l'utente selezionato:
+  - **Nuova password…**;
+  - **Nuovo codice QR…**, se ha cambiato o perso il telefono;
+  - **Cambia ruolo**, da visualizzatore a operatore e viceversa (anche con doppio clic);
+  - **Disattiva / Riattiva**;
+  - **Elimina**.
+- Le modifiche valgono subito, anche con il servizio acceso.
+
+**Registro attività**
+
+- Elenco degli ultimi accessi, comandi ed errori, dal più recente.
+- Gli eventi non riusciti sono in rosso; **Solo eventi non riusciti** mostra solo quelli.
+- In basso, le ultime righe del log del servizio: utili se il servizio non parte.
+
+Le stesse operazioni si possono fare da terminale, come descritto nei paragrafi seguenti.
+
+Da terminale, i comandi si danno in una **finestra del terminale**, aperta nella cartella di installazione.
 Alcuni comandi chiedono la password, quindi non funzionano da finestre senza tastiera, come il
 prompt `!` di Claude Code.
 

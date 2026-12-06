@@ -150,6 +150,7 @@ function Install-Shortcuts {
     New-Shortcut (Join-Path $MenuDir 'SCADA - Arresta.lnk') 'stop' 'Ferma HMI, daemon e simulatore' 1 ($icon + '98')
     New-Shortcut (Join-Path $MenuDir 'SCADA - Stato.lnk') 'status' 'Stato dei processi, PLC e database' 1
     New-Shortcut (Join-Path $MenuDir 'SCADA - Log.lnk') 'logs' 'Log del daemon in tempo reale' 1
+    New-Shortcut (Join-Path $MenuDir 'SCADA - Gestione remota.lnk') 'remoto' 'Utenti e servizio di accesso remoto' 7 ($icon + '27')
     $shell = New-Object -ComObject WScript.Shell
     $folder = $shell.CreateShortcut((Join-Path $MenuDir 'Cartella SCADA.lnk'))
     $folder.TargetPath = $Root

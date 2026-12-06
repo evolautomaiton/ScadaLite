@@ -9,6 +9,7 @@
     python -m web_remote utenti ruolo mario visualizzatore
     python -m web_remote utenti disattiva mario | attiva mario | rimuovi mario
     python -m web_remote certificato                             impronta e scadenza del certificato
+    python -m web_remote gestione                                finestra «Gestione remota»
 """
 
 from __future__ import annotations
@@ -112,15 +113,23 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m web_remote", description="Accesso remoto di scada-lite (HTTPS)")
     parser.add_argument("-c", "--config", default="config/plant.yaml")
     parser.add_argument("--source", help="un unico driver per tutti i tag, es. mock (default: connections.yaml)")
+    common = argparse.ArgumentParser(add_help=False)   # -c vale anche dopo il comando
+    common.add_argument("-c", "--config", default=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="comando")
-    users = sub.add_parser("utenti", help="gestione degli utenti remoti")
+    users = sub.add_parser("utenti", help="gestione degli utenti remoti", parents=[common])
     users.add_argument("azione", choices=("aggiungi", "elenco", "password", "totp", "ruolo", "disattiva", "attiva", "rimuovi"))
     users.add_argument("nome", nargs="?")
     users.add_argument("valore", nargs="?", help="per «ruolo»: visualizzatore o operatore")
     users.add_argument("--ruolo", choices=ROLES, default="visualizzatore")
-    sub.add_parser("certificato", help="impronta e scadenza del certificato TLS (lo genera se manca)")
+    sub.add_parser("certificato", help="impronta e scadenza del certificato TLS (lo genera se manca)", parents=[common])
+    sub.add_parser("gestione", help="finestra per utenti, avvio/arresto del servizio e registro", parents=[common])
     args = parser.parse_args(argv)
 
+    if args.comando == "gestione":
+        from .gui import main as gui_main   # PySide6 solo qui
+
+        gui_main(["-c", args.config])
+        return
     try:
         config = ConfigFile.load(args.config)
         remote = RemoteConfig.from_config(config)

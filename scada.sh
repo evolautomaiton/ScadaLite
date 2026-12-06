@@ -6,6 +6,7 @@
 #   ./scada.sh restart [opz.]    stop + start
 #   ./scada.sh status            stato dei processi, OPC UA e MariaDB
 #   ./scada.sh logs [comp.]      segue i log (daemon | hmi | sim; default: tutti)
+#   ./scada.sh remoto            finestra «Gestione remota» (utenti e servizio di accesso remoto)
 #
 # Opzioni di start:
 #   --demo       PLC simulato + logger in dry-run (nessun PLC né MariaDB necessari)
@@ -228,5 +229,6 @@ case "${1:-}" in
     restart) shift; cmd_stop; cmd_start "$@" ;;
     status) cmd_status ;;
     logs) shift; cmd_logs "$@" ;;
-    *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    remoto) cd "$ROOT" && exec "$PY" -m web_remote gestione -c "$CONFIG" ;;
+    *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
