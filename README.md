@@ -454,7 +454,7 @@ un impulso (chiusura dell'HMI), il tag viene comunque riportato a FALSE. Nel JSO
 in `macros` (formato descritto in `src/hmi/macros.py`), le macro di pagina in `on_open`/`on_close`.
 
 **Finestre pop-up parametriche.** Una pop-up è una pagina piccola che si apre sopra le altre e resta
-in primo piano. Si chiude con la X, con Esc o con il passo macro *Chiudi finestra pop-up*. Serve a
+sopra l'HMI (non sopra le altre applicazioni; si riduce a icona insieme all'HMI). Si chiude con la X, con Esc o con il passo macro *Chiudi finestra pop-up*. Serve a
 non duplicare i comandi: invece di due pulsanti marcia/arresto per ogni motore, si disegna una
 sola pop-up «Motore» e la macro che la apre le passa i tag del motore scelto.
 - **Crearla:** *Pagina → Nuova finestra pop-up…* (Ctrl+Maiusc+N), 400 × 300 px, oppure

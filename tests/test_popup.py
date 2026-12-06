@@ -156,7 +156,9 @@ def test_popups_open_with_params_run_macros_and_close(window, bus, qapp):
     p1 = window.popups[("motore_popup", params_key(MOTOR_1))]
     p2 = window.popups[("motore_popup", params_key(MOTOR_2))]
     assert p1.isVisible() and p1.windowTitle() == "Motore 1" and p2.windowTitle() == "Motore 2"
-    assert p1.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    flags = p1.windowFlags()   # sopra l'HMI (finestra Tool figlia), non sopra le altre applicazioni
+    assert flags & Qt.WindowType.Tool == Qt.WindowType.Tool and not flags & Qt.WindowType.WindowStaysOnTopHint
+    assert p1.parent() is window
     assert (p1.width(), p1.height()) == (300, 200)
     widgets = {w.spec.id: w for w in p1.canvas.widgets}
     assert widgets["pp_led"].spec.tag == "Motor_Running" and widgets["pp_led"].spec.label == "Marcia 1"

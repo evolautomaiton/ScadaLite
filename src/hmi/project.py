@@ -28,7 +28,7 @@ Macro (sequenze di comandi sui tag, vedi `macros.py`): elenco "macros" del proge
 le avvia con "on_open" / "on_close", l'oggetto macro_button a comando, una condizione come evento.
 
 Finestra pop-up: pagina con "popup": true. Non compare fra le schede in esercizio: si apre sopra
-le altre (passo macro "popup", pulsante pagina o tocco), resta in primo piano e si chiude con la
+le altre (passo macro "popup", pulsante pagina o tocco), resta sopra l'HMI e si chiude con la
 X, con Esc o con il passo macro "close_popup". Nei tag e nei testi dei suoi oggetti i segnaposto
 {nome} sono i parametri passati dalla macro (vedi `params.py`): un'unica pop-up «Motore» serve
 tutti i motori.

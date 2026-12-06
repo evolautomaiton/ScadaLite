@@ -1286,7 +1286,7 @@ class PageDialog(QDialog):
             id_label = QLabel(f"<span style='color:#8a949e'>{page.id}</span>")
             id_label.setToolTip("Identificativo usato dai pulsanti di navigazione: non cambia rinominando la pagina")
             form.addRow("Id", id_label)
-        self.popup_check = QCheckBox("Finestra pop-up: piccola, in primo piano, aperta da una macro con i parametri")
+        self.popup_check = QCheckBox("Finestra pop-up: piccola, sopra l'HMI, aperta da una macro con i parametri")
         self.popup_check.setChecked(page.popup)
         self.popup_check.setToolTip("In esercizio non ha una scheda: si apre sopra le altre pagine e si chiude con la X, con Esc\n"
                                     "o con il passo macro «Chiudi finestra pop-up».")

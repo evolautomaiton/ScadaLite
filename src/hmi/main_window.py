@@ -475,12 +475,15 @@ class PageHost(QStackedWidget):
 
 
 class PopupWindow(QWidget):
-    """Finestra pop-up: una pagina a dimensione reale, sempre in primo piano, chiusa con X o Esc."""
+    """Finestra pop-up: una pagina a dimensione reale, chiusa con X o Esc.
+
+    È una finestra Tool figlia della finestra principale: resta sopra l'HMI (anche quando si
+    clicca sulla pagina sotto) ma non sopra le altre applicazioni, e si riduce a icona con l'HMI."""
 
     closed = Signal(object)
 
     def __init__(self, canvas: PageCanvas, parent: QWidget) -> None:
-        flags = (Qt.WindowType.Tool | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.CustomizeWindowHint
+        flags = (Qt.WindowType.Tool | Qt.WindowType.CustomizeWindowHint
                  | Qt.WindowType.WindowTitleHint | Qt.WindowType.WindowCloseButtonHint)
         super().__init__(parent, flags)
         self.canvas = canvas
