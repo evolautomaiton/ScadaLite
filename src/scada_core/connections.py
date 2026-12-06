@@ -136,6 +136,49 @@ DRIVERS: dict[str, DriverInfo] = {
         "D100",
         "plc_daemon.omron:probe_connection",
     ),
+    "modbus_tcp": DriverInfo(
+        "modbus_tcp",
+        "Modbus TCP (Modbus IP)",
+        "HR100 (holding register), IR5 (input register), CO10 (coil), DI3 (discrete input), oppure Modicon 40001;"
+        " HR10.3 (bit), HR200[20] (stringa), 2:HR10 (unit id 2)",
+        (
+            DriverField("host", "Indirizzo IP", "str", None, "IP del dispositivo o del gateway (es. 192.168.1.50)"),
+            DriverField("port", "Porta", "int", 502),
+            DriverField("unit_id", "Unit ID", "int", 1, "indirizzo del dispositivo (dietro un gateway: indirizzo RTU)"),
+            DriverField("byte_order", "Ordine byte", "choice", "ABCD",
+                        "valori a 32/64 bit: ABCD = standard, CDAB = parole scambiate (comune), BADC, DCBA", ("ABCD", "CDAB", "BADC", "DCBA")),
+            DriverField("max_gap", "Unione letture", "int", 8, "registri vuoti accettati per unire due letture vicine (0 = mai)"),
+            DriverField("write_function", "Scrittura registro", "choice", "auto", "auto = FC6 per un registro, FC16 per più · fc16 = sempre FC16", ("auto", "fc16")),
+            DriverField("poll_ms", "Polling [ms]", "int", 500, "intervallo di lettura dei tag"),
+            DriverField("timeout_s", "Timeout [s]", "float", 2.0),
+        ),
+        "plc_daemon.modbus:validate_address",
+        "HR100",
+        "plc_daemon.modbus:probe_connection",
+    ),
+    "modbus_rtu": DriverInfo(
+        "modbus_rtu",
+        "Modbus RTU (seriale RS-485/RS-232 o RTU su TCP)",
+        "HR100 (holding register), IR5 (input register), CO10 (coil), DI3 (discrete input), oppure Modicon 40001;"
+        " HR10.3 (bit), HR200[20] (stringa), 2:HR10 (dispositivo 2 sulla linea)",
+        (
+            DriverField("port", "Porta", "str", None, "seriale (/dev/ttyUSB0, COM3) o gateway RTU su TCP (tcp://192.168.1.60:4001)"),
+            DriverField("baudrate", "Velocità", "choice", "9600", "bit/s", ("1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200")),
+            DriverField("parity", "Parità", "choice", "N", "N = nessuna, E = pari, O = dispari", ("N", "E", "O")),
+            DriverField("stopbits", "Bit di stop", "choice", "1", "", ("1", "2")),
+            DriverField("unit_id", "Unit ID", "int", 1, "indirizzo del dispositivo sulla linea (1-247)"),
+            DriverField("byte_order", "Ordine byte", "choice", "ABCD",
+                        "valori a 32/64 bit: ABCD = standard, CDAB = parole scambiate (comune), BADC, DCBA", ("ABCD", "CDAB", "BADC", "DCBA")),
+            DriverField("max_gap", "Unione letture", "int", 8, "registri vuoti accettati per unire due letture vicine (0 = mai)"),
+            DriverField("write_function", "Scrittura registro", "choice", "auto", "auto = FC6 per un registro, FC16 per più · fc16 = sempre FC16", ("auto", "fc16")),
+            DriverField("delay_ms", "Pausa [ms]", "float", None, "pausa tra due richieste (vuoto = 3,5 caratteri)"),
+            DriverField("poll_ms", "Polling [ms]", "int", 500, "intervallo di lettura dei tag"),
+            DriverField("timeout_s", "Timeout [s]", "float", 1.0),
+        ),
+        "plc_daemon.modbus:validate_address",
+        "HR100",
+        "plc_daemon.modbus:probe_connection",
+    ),
     "mock": DriverInfo(
         "mock",
         "Simulato (senza PLC)",
@@ -196,8 +239,10 @@ def check_connections(specs: list[ConnectionSpec]) -> list[str]:
             endpoint = str(spec.settings.get("endpoint") or "")  # vuoto = quello della sezione opcua
             if endpoint and not endpoint.startswith(("opc.tcp://", "${")):
                 problems.append(f"{spec.name}: endpoint {endpoint!r} non valido (atteso opc.tcp://host:porta)")
-        elif spec.driver in ("rockwell", "omron") and not (spec.settings.get("host") or spec.settings.get("path")):
+        elif spec.driver in ("rockwell", "omron", "modbus_tcp") and not (spec.settings.get("host") or spec.settings.get("path")):
             problems.append(f"{spec.name}: manca l'indirizzo IP del PLC")
+        elif spec.driver == "modbus_rtu" and not spec.settings.get("port"):
+            problems.append(f"{spec.name}: manca la porta seriale")
         poll = spec.settings.get("poll_ms")
         if poll not in (None, ""):
             try:

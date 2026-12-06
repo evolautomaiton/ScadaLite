@@ -1,7 +1,7 @@
 # scada-lite
 
 Framework SCADA leggero e modulare in Python: **daemon** verso PLC Siemens S7-1500 (OPC UA),
-Rockwell/Allen-Bradley (EtherNet/IP) e Omron (FINS),
+Rockwell/Allen-Bradley (EtherNet/IP), Omron (FINS) e Modbus TCP/RTU,
 **logger storico su MariaDB** e **HMI configurabile** PySide6. I tre sottosistemi sono
 indipendenti e comunicano solo attraverso l'interfaccia `TagSource`.
 
@@ -142,7 +142,7 @@ d'ambiente: `PLC_ENDPOINT`, `PLC2_ENDPOINT`, `PLC_USER`, `PLC_PASSWORD`, `DB_HOS
 
 ### Connessioni (`connections.yaml`)
 
-Una voce per PLC (o driver), con `name`, `driver` (`opcua`, `rockwell`, `omron`, `mock`), `description` e le
+Una voce per PLC (o driver), con `name`, `driver` (`opcua`, `rockwell`, `omron`, `modbus_tcp`, `modbus_rtu`, `mock`), `description` e le
 impostazioni del driver: per OPC UA `endpoint`, `poll_ms` (intervallo di aggiornamento della
 connessione), `username`, `password`, `timeout_s`, `security_policy`. Ciò che non è indicato
 viene dalla sezione `opcua` di `plant.yaml` (certificati, riconnessione...). Ogni connessione ha
@@ -198,7 +198,33 @@ Il numero di parole segue il tipo del tag (`Int`/`Word` 1, `DInt`/`Real` 2, `LRe
 su più parole la parola bassa è al primo indirizzo (`word_order: high_first` per l'ordine opposto).
 Le letture di tag vicini della stessa area sono unite in un solo blocco.
 
-Entrambi i driver leggono a polling solo i tag in uso (per gruppi di `poll_ms`), notificano solo le
+#### Modbus TCP e Modbus RTU
+
+Protocollo implementato senza librerie esterne (per la porta seriale serve `pyserial`, già tra le
+dipendenze). `modbus_tcp`: `host`, `port` (502), `unit_id`. `modbus_rtu`: `port` = porta seriale
+(`/dev/ttyUSB0`, `COM3`) oppure un gateway seriale/Ethernet in modalità RTU su TCP
+(`tcp://192.168.1.60:4001`), `baudrate`, `parity` (N/E/O), `stopbits`, `unit_id`, `delay_ms`
+(pausa tra le richieste, predefinita 3,5 caratteri). Comuni: `byte_order`, `max_gap`,
+`write_function`, `poll_ms`, `timeout_s`.
+
+| Indirizzo | Significato |
+|---|---|
+| `HR100` / `40101` | holding register (FC3; scrittura FC6, o FC16 su più registri) |
+| `IR5` / `30006` | input register (FC4, sola lettura) |
+| `CO10` / `00011` | coil (FC1, scrittura FC5) |
+| `DI3` / `10004` | discrete input (FC2, sola lettura) |
+| `HR10.3` | bit di un registro (scrittura con lettura-modifica-scrittura) |
+| `HR200[20]` | stringa di 20 caratteri |
+| `2:HR10` | dispositivo (unit id) 2 invece di quello della connessione |
+
+`HR100` è l'indirizzo di protocollo (da 0); la notazione Modicon a 5 o 6 cifre parte da 1
+(`40001` = `HR0`). I valori a 32/64 bit seguono `byte_order`: `ABCD` standard, `CDAB` parole
+scambiate (molto diffuso), `BADC`, `DCBA`. Le letture di registri vicini sono unite (al più 125
+registri, buchi fino a `max_gap`); se un blocco unito copre indirizzi che il dispositivo rifiuta
+(eccezione 02) i suoi tag vengono letti uno per uno. Su seriale un dispositivo muto rende BAD solo
+i suoi tag; su TCP l'assenza totale di risposte riapre la connessione.
+
+Tutti questi driver leggono a polling solo i tag in uso (per gruppi di `poll_ms`), notificano solo le
 variazioni, rileggono subito un tag appena scritto e si riconnettono con backoff esponenziale; un
 indirizzo errato rende BAD solo quel tag. L'editor delle connessioni ha la «Prova connessione»
 (modello e firmware del PLC).
@@ -401,14 +427,15 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 210 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 223 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
 I test OPC UA avviano un server asyncua in-process e verificano lettura, scrittura, protezione
 dei tag non scrivibili, subscription, tag inesistenti e riconnessione dopo il riavvio del server.
 Il driver Omron è provato contro un PLC FINS simulato (UDP e TCP); il driver Rockwell con una
-pycomm3 finta. Nessuno dei due è ancora stato provato su un PLC reale.
+pycomm3 finta; Modbus contro un dispositivo simulato (TCP, RTU su TCP e una pyserial finta).
+Nessuno è ancora stato provato su hardware reale.
 
 ## Limiti dell'MVP
 
@@ -418,9 +445,10 @@ pycomm3 finta. Nessuno dei due è ancora stato provato su un PLC reale.
 - L'editor non ha annulla/ripristina né selezione multipla.
 - Gli allarmi sono valutati dall'HMI e lo storico allarmi vale per la sessione: non sono ancora
   registrati su DB dal daemon, né riconosciuti in modo condiviso tra più postazioni.
-- Driver disponibili: OPC UA, Rockwell EtherNet/IP, Omron FINS e simulato. Per Omron NJ/NX
-  l'accesso per nome di variabile (CIP) non c'è ancora: si usano le variabili mappate in memoria. Nell'editor dei tag non c'è ancora la navigazione
-  dello spazio dei nomi OPC UA del PLC (gli indirizzi si scrivono, si compongono con `S7…` o si
+- Driver disponibili: OPC UA, Rockwell EtherNet/IP, Omron FINS, Modbus TCP/RTU e simulato.
+  Modbus ASCII non è supportato. Per Omron NJ/NX l'accesso per nome di variabile
+  (CIP) non c'è ancora: si usano le variabili mappate in memoria. Nell'editor dei tag non c'è
+  ancora la navigazione dello spazio dei nomi OPC UA del PLC (gli indirizzi si scrivono, si compongono con `S7…` o si
   importano da Excel); le modifiche multiple si fanno con esporta → Excel → importa.
 - Il trend non ha zoom né scorrimento nel passato oltre l'intervallo scelto, né esportazione dei dati.
 - La scrittura da HMI non ha autenticazione operatore né audit su DB (le scritture vanno nel log applicativo).

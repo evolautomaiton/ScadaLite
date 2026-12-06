@@ -69,6 +69,11 @@ for spec in load_connections(config):
     elif spec.driver == "omron":
         proto = "TCP" if str(s.get("protocol", "udp")).lower() == "tcp" else "UDP"
         print(f"Omron-{proto}", spec.name, f"{s.get('host', '')}:{s.get('port') or 9600}")
+    elif spec.driver == "modbus_tcp":
+        print("Modbus-TCP", spec.name, f"{s.get('host', '')}:{s.get('port') or 502}")
+    elif spec.driver == "modbus_rtu":
+        port = str(s.get("port", ""))
+        print("Modbus-RTU", spec.name, port[6:] if port.lower().startswith("tcp://") else f"serial:{port}")
 PYEOF
 }
 
@@ -171,7 +176,9 @@ cmd_status() {
     while read -r kind name hp; do
         [[ -z "$name" ]] && continue
         if [[ "$kind" == Omron-UDP ]]; then
-            echo "  ${kind/-/ }  $name ($hp) UDP: verificare con «Prova connessione» nell'editor"
+            echo "  ${kind/-/ }  $name ($hp) verificare con «Prova connessione» nell'editor"
+        elif [[ "$hp" == serial:* ]]; then
+            if [[ -e "${hp#serial:}" ]]; then echo "  ${kind/-/ }  $name (${hp#serial:}) porta presente"; else echo "  ${kind/-/ }  $name (${hp#serial:}) ${RED}porta assente${RESET}"; fi
         elif port_open "${hp%%:*}" "${hp##*:}"; then
             echo "  ${kind/-/ }  $name ($hp) raggiungibile"
         else

@@ -64,6 +64,8 @@ _CONNECTION_FACTORIES: dict[str, Union[str, ConnectionFactory]] = {
     "opcua": "plc_daemon.client:OpcUaTagSource.from_connection",
     "rockwell": "plc_daemon.rockwell:RockwellTagSource.from_connection",
     "omron": "plc_daemon.omron:OmronFinsTagSource.from_connection",
+    "modbus_tcp": "plc_daemon.modbus:ModbusTagSource.from_connection",
+    "modbus_rtu": "plc_daemon.modbus:ModbusTagSource.from_connection",
 }
 
 

@@ -502,7 +502,7 @@ class ConnectionForm(QWidget):
             if definition.kind == "choice":
                 editor: QWidget = QComboBox()
                 editor.addItems(list(definition.choices))
-                editor.setCurrentText(text)
+                editor.setCurrentText(text or ("" if definition.default is None else str(definition.default)))
                 editor.currentIndexChanged.connect(self._changed)
             else:
                 editor = QLineEdit(text)
