@@ -888,6 +888,14 @@ class _PropField:
             self.editor = _StatesEdit(list(current or []) if present else [], base_dir)
         elif kind == "pointers":
             self.editor = _PointersEdit(list(current or []) if present else [], registry)
+        elif kind in ("points", "polyline"):
+            from .shape_editor import PointsEdit
+
+            self.editor = PointsEdit(current if present else definition.default, closed=kind == "points")
+        elif kind == "animations":
+            from .shape_editor import AnimationsEdit
+
+            self.editor = AnimationsEdit(current if present else {}, registry, macros, pages)
         else:
             text = ""
             if present and current is not None:
@@ -911,6 +919,11 @@ class _PropField:
         elif d.kind == "series":
             series = self.editor.value()  # type: ignore[attr-defined]
             return (bool(series) or self._initially_present), series
+        elif d.kind in ("points", "polyline"):
+            return True, self.editor.value()  # type: ignore[attr-defined]
+        elif d.kind == "animations":
+            anim = self.editor.value()  # type: ignore[attr-defined]
+            return (bool(anim) or self._initially_present), anim
         elif d.kind == "pointers":
             pointers = self.editor.value()  # type: ignore[attr-defined]
             return (bool(pointers) or self._initially_present), pointers

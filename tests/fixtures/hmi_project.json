@@ -348,6 +348,195 @@
           }
         },
         {
+          "id": "shape_tank",
+          "type": "rect",
+          "x": 720,
+          "y": 40,
+          "width": 100,
+          "height": 200,
+          "props": {
+            "fill": "#2b3036",
+            "line": "#c8ced4",
+            "radius": 8,
+            "anim": {
+              "fill": {
+                "tag": "Tank_Level",
+                "min": 0,
+                "max": 100,
+                "direction": "up",
+                "color": "#3fa7ff"
+              },
+              "color": {
+                "tag": "Tank_Level",
+                "levels": [
+                  {
+                    "value": 0,
+                    "line": "#c8ced4"
+                  },
+                  {
+                    "value": 90,
+                    "line": "#e74c3c",
+                    "blink": true
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": "shape_pump",
+          "type": "ellipse",
+          "x": 850,
+          "y": 40,
+          "width": 60,
+          "height": 60,
+          "props": {
+            "fill": "#5a6470",
+            "line": "#c8ced4",
+            "anim": {
+              "color": {
+                "tag": "Motor_Running",
+                "levels": [
+                  {
+                    "value": 0,
+                    "fill": "#e74c3c"
+                  },
+                  {
+                    "value": 1,
+                    "fill": "#2ecc40"
+                  }
+                ]
+              },
+              "touch": {
+                "page": "motore"
+              }
+            }
+          }
+        },
+        {
+          "id": "shape_fan",
+          "type": "polygon",
+          "x": 840,
+          "y": 130,
+          "width": 80,
+          "height": 80,
+          "props": {
+            "fill": "#f5b041",
+            "line": "#c8ced4",
+            "points": [
+              [
+                0.5,
+                0
+              ],
+              [
+                0.62,
+                0.38
+              ],
+              [
+                1,
+                0.5
+              ],
+              [
+                0.62,
+                0.62
+              ],
+              [
+                0.5,
+                1
+              ],
+              [
+                0.38,
+                0.62
+              ],
+              [
+                0,
+                0.5
+              ],
+              [
+                0.38,
+                0.38
+              ]
+            ],
+            "anim": {
+              "rotation": {
+                "tag": "Speed_Actual",
+                "min": 0,
+                "max": 3000,
+                "from": 0,
+                "to": 360,
+                "cx": 0.5,
+                "cy": 0.5
+              }
+            }
+          }
+        },
+        {
+          "id": "shape_pipe",
+          "type": "line",
+          "x": 720,
+          "y": 260,
+          "width": 200,
+          "height": 60,
+          "props": {
+            "line": "#5a6470",
+            "line_width": 6,
+            "arrow": "end",
+            "points": [
+              [
+                0,
+                0
+              ],
+              [
+                0.5,
+                0
+              ],
+              [
+                0.5,
+                1
+              ],
+              [
+                1,
+                1
+              ]
+            ],
+            "anim": {
+              "color": {
+                "tag": "Motor_Running",
+                "levels": [
+                  {
+                    "value": 0,
+                    "line": "#5a6470"
+                  },
+                  {
+                    "value": 1,
+                    "line": "#3fa7ff"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "id": "shape_cart",
+          "type": "rect",
+          "x": 720,
+          "y": 340,
+          "width": 40,
+          "height": 30,
+          "props": {
+            "fill": "#af7ac5",
+            "radius": 4,
+            "anim": {
+              "x": {
+                "tag": "Tank_Level",
+                "min": 0,
+                "max": 100,
+                "offset": 160
+              }
+            }
+          }
+        },
+        {
           "id": "nav_serbatoio_motore",
           "type": "page_button",
           "x": 40,

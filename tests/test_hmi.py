@@ -1240,3 +1240,157 @@ def test_macro_editor_from_window_updates_project(bus, registry, tmp_path, monke
     monkeypatch.setattr(macro_editor, "MacroEditorDialog", FakeDialog)
     assert window.open_macro_editor()
     assert window.dirty and window.project.macro("nuova") and "Boiler_Setpoint" in window.project.tag_names()
+
+
+# ---- forme grafiche ----------------------------------------------------------------
+def _shape(bus, registry, type_, anim=None, **props):
+    spec = WidgetSpec(id=f"s_{type_}", type=type_, x=100, y=100, width=100, height=50, props={**props, "anim": anim or {}})
+    return create_widget(spec, bus, registry)
+
+
+def test_shape_animation_helpers():
+    from hmi.widgets.shapes import POLYGON_PRESETS, color_level, fraction, normalize_points
+
+    assert fraction(50, 0, 100) == 0.5 and fraction(150, 0, 100) == 1 and fraction(-5, 0, 100) == 0
+    assert fraction(25, 100, 0) == 0.75 and fraction("x", 0, 1) is None and fraction(1, 5, 5) is None
+    assert fraction(True, 0, 1) == 1
+    levels = [{"value": 90, "fill": "red"}, {"value": 0, "fill": "grey"}, {"value": 50, "fill": "yellow"}]
+    assert [color_level(levels, v)["fill"] for v in (-10, 0, 49.9, 50, 1000)] == ["grey", "grey", "grey", "yellow", "red"]
+    assert color_level(levels, None) is None and color_level([], 3) is None
+    assert normalize_points([[0, 0], [2, -1], "x", [0.5]]) == [[0, 0], [1, 0]]
+    assert all(len(points) >= 3 and normalize_points(points) == points for points in POLYGON_PRESETS.values())
+
+
+def test_shape_geometry_follows_tags(bus, registry):
+    widget = _shape(bus, registry, "rect", {
+        "x": {"tag": "Tank_Level", "min": 0, "max": 100, "offset": 200},
+        "width": {"tag": "Speed_Actual", "min": 0, "max": 1000, "from": 0, "to": 200, "anchor": "center"},
+    }, fill="#123456")
+    assert widget.geometry().getRect() == (100, 100, 100, 50)        # senza valori: come disegnato
+    publish(bus, "Tank_Level", 25.0)
+    assert widget.geometry().getRect() == (150, 100, 100, 50)        # 25 % di 200 px
+    publish(bus, "Speed_Actual", 250.0)                              # 50 % della larghezza, centrato
+    assert widget.geometry().getRect() == (175, 100, 50, 50)
+    widget.set_edit_mode(True)                                       # in modifica: geometria del progetto
+    assert widget.geometry().getRect() == (100, 100, 100, 50)
+    widget.set_edit_mode(False)
+    assert widget.geometry().getRect() == (175, 100, 50, 50)
+    publish(bus, "Tank_Level", 25.0, Quality.BAD)                    # qualità non buona: torna al disegno
+    assert widget.geometry().x() == 125
+
+    rotating = _shape(bus, registry, "polygon", {"rotation": {"tag": "Temperature", "min": 0, "max": 100, "from": 0, "to": 360}},
+                      points=[[0, 0], [1, 0], [1, 1]])
+    publish(bus, "Temperature", 25.0)                                # 90°: il riquadro diventa 50 x 100
+    assert rotating.angle == 90 and rotating.geometry().getRect() == (125, 75, 50, 100)
+    rotating.grab()
+    widget.grab()
+
+
+def test_shape_colors_fill_and_blink(bus, registry):
+    widget = _shape(bus, registry, "ellipse", {
+        "color": {"tag": "Tank_Level", "levels": [{"value": 0, "fill": "#00ff00"}, {"value": 90, "fill": "#ff0000", "line": "#ffffff", "blink": True}]},
+        "fill": {"tag": "Tank_Level", "min": 0, "max": 100, "color": "#0000ff"},
+    }, fill="#333333", line="#999999")
+    fill, line, blink = widget.colors()
+    assert fill.name() == line.name() == "#6c757d" and not blink     # colore animato senza valore: grigio
+    publish(bus, "Tank_Level", 40.0)
+    fill, line, blink = widget.colors()
+    assert (fill.name(), line.name(), blink) == ("#00ff00", "#999999", False)
+    publish(bus, "Tank_Level", 95.0)
+    fill, line, blink = widget.colors()
+    assert (fill.name(), line.name(), blink) == ("#ff0000", "#ffffff", True) and widget._blink.isActive()
+    image = widget.grab().toImage()
+    assert QColor_at(image, 50, 40) == "#0000ff"                      # riempito al 95 % dal basso
+    widget.set_edit_mode(True)
+    assert widget.colors()[0].name() == "#333333" and not widget._blink.isActive()
+
+    line_widget = _shape(bus, registry, "line", None, line="#abcdef", arrow="both", points=[[0, 0.5], [1, 0.5]])
+    assert line_widget.colors()[0] is None and line_widget.passive
+    line_widget.grab()
+
+
+def QColor_at(image, x, y):
+    return image.pixelColor(x, y).name()
+
+
+def test_shape_touch_runs_macro_or_opens_page(bus, registry, tmp_path):
+    window = _window(bus, registry, tmp_path)
+    canvas = window.canvases[1]
+    pump = next(w for w in canvas.widgets if w.spec.id == "shape_pump")
+    tank = next(w for w in canvas.widgets if w.spec.id == "shape_tank")
+    assert not pump.passive and tank.passive                       # cliccabile solo con il tocco
+    window.set_edit_mode(False)
+    window.show_page("serbatoio")
+    click(pump)
+    assert window.current_canvas.page.id == "motore"
+
+    pump.anim["touch"] = {"macro": "avvio_motore"}
+    pump.touch_target = ("macro", "avvio_motore")
+    started = []
+    window.macro_engine.started.connect(lambda macro_id, source: started.append((macro_id, source)))
+    click(pump)
+    assert started == [("avvio_motore", "oggetto shape_pump")]
+    window.macro_engine.stop_all()
+
+
+def click(widget):
+    center = QPointF(widget.width() / 2, widget.height() / 2)
+    for kind in (QMouseEvent.Type.MouseButtonPress, QMouseEvent.Type.MouseButtonRelease):
+        QApplication.sendEvent(widget, QMouseEvent(kind, center, widget.mapToGlobal(center), Qt.MouseButton.LeftButton,
+                                                   Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+
+
+def test_shape_animations_in_project(registry):
+    project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
+    fan = next(w for w in project.all_widgets() if w.id == "shape_fan")
+    assert "Speed_Actual" in fan.tag_refs() and "shape_fan" in project.widgets_using("Speed_Actual")
+    project.rename_tags({"Speed_Actual": "Velocita"})
+    assert fan.props["anim"]["rotation"]["tag"] == "Velocita"
+    pump = next(w for w in project.all_widgets() if w.id == "shape_pump")
+    pump.props["anim"]["touch"] = {"macro": "avvio_motore"}
+    assert "oggetto shape_pump (tocco)" in project.macro_users("avvio_motore")
+    pump.props["anim"]["touch"] = {"macro": "nessuna"}
+    assert any("macro del tocco 'nessuna'" in p for p in project.validate(registry, WIDGET_TYPES))
+
+
+def test_shape_editors(registry, tmp_path):
+    from hmi.editor import PropertiesDialog
+    from hmi.shape_editor import AnimationsEdit, PointsEdit
+
+    points = PointsEdit([[0, 0], [1, 0], [1, 1]])
+    points.canvas.insert_point([0.5, 0.0])                         # sul lato più vicino (il primo)
+    assert points.value()[:3] == [[0, 0], [0.5, 0.0], [1, 0]]
+    points._apply_preset(points.preset.findText("Rombo"))
+    assert len(points.value()) == 4
+    line = PointsEdit(None, closed=False)
+    line.canvas.insert_point([1, 1])                               # vicino a un estremo: allunga la linea
+    assert line.value() == [[0, 0.5], [1, 0.5], [1, 1]]
+
+    anim = {"color": {"tag": "Motor_Running", "levels": [{"value": 0, "fill": "#ff0000"}, {"value": 1, "fill": "#00ff00", "blink": True}]},
+            "rotation": {"tag": "Speed_Actual", "min": 0, "max": 3000, "from": 0, "to": 720, "cx": 0.5, "cy": 1},
+            "touch": {"page": "trend"}}
+    editor = AnimationsEdit(anim, registry, {"m": "Macro"}, {"motore": "Motore", "trend": "Trend"})
+    assert editor.tabText(0) == "● Colore" and editor.tabText(2) == "Posizione orizzontale"
+    assert editor.value() == anim
+    tab = editor.tabs["x"]
+    tab.enabled.setChecked(True)
+    with pytest.raises(ValueError, match="scegli il tag"):
+        editor.value()
+    tab.tag.setCurrentText("Tank_Level")
+    tab.fields["max"].setText("abc")
+    with pytest.raises(ValueError, match="abc"):
+        editor.value()
+    tab.fields["max"].setText("100")
+    tab.fields["offset"].setValue(-80)
+    assert editor.value()["x"] == {"tag": "Tank_Level", "min": 0, "max": 100, "offset": -80}
+    editor.tabs["color"].add_level()
+    assert editor.value()["color"]["levels"][-1] == {"value": 2}
+
+    spec = WidgetSpec(id="r", type="rect", x=0, y=0, width=100, height=60, props={"fill": "#5a6470"})
+    dialog = PropertiesDialog(spec, registry, {"r"}, (960, 560), base_dir=tmp_path, pages={"motore": "Motore"})
+    fill_tab = next(f.editor for f in dialog.fields if f.definition.key == "anim").tabs["fill"]
+    fill_tab.enabled.setChecked(True)
+    fill_tab.tag.setCurrentText("Tank_Level")
+    built = dialog.build_spec()
+    assert built.props["anim"] == {"fill": {"tag": "Tank_Level", "min": 0, "max": 100, "direction": "up", "color": "#3fa7ff"}}
+    assert "anim" not in PropertiesDialog(spec, registry, {"r"}, (960, 560), base_dir=tmp_path).build_spec().props

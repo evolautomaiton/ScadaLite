@@ -46,7 +46,7 @@ src/
   plc_daemon/          OpcUaTagSource, backoff, PLC simulato, CLI
   tag_logger/          politiche periodic/on_change, coda a lotti, MariaDBStore, migrazioni
   hmi/                 TagBus, SourceBridge, finestra, editor, editor dei tag, allarmi, trend, immagini, macro (modello, motore, editor)
-    widgets/           button, led, numeric_display, numeric_input, bar_gauge, gauge, text, image, multistate, trend, page_button, macro_button
+    widgets/           button, led, numeric_display, numeric_input, bar_gauge, gauge, text, image, multistate, shapes (rect, ellipse, polygon, line), trend, page_button, macro_button
 tests/                 pytest (core, OPC UA end-to-end, logger, HMI offscreen)
   fixtures/            copia fissa della configurazione d'esempio usata dai test
 ```
@@ -255,6 +255,29 @@ Testo, immagini e multistato in esercizio non intercettano i click: i comandi so
 I file scelti fuori dalla cartella del progetto possono essere copiati in `config/images/`, così
 il progetto resta trasferibile; nel JSON i percorsi sono relativi alla cartella del progetto.
 
+**Forme grafiche e animazioni.** *Rettangolo* (angoli arrotondati), *Ellisse / cerchio*,
+*Poligono* e *Linea* servono a disegnare sinottici dinamici. Hanno riempimento, colore e spessore
+del bordo, tratto (continuo, tratteggiato, punteggiato), opacità; la linea anche le frecce. I
+vertici di poligono e linea si modificano nelle proprietà trascinandoli (doppio click aggiunge,
+tasto destro toglie), oppure si parte da una forma pronta (triangolo, rombo, esagono, stella,
+freccia, valvola…); seguono il riquadro, quindi ridimensionando l'oggetto la forma si adatta.
+Nella scheda *Animazioni* ogni animazione si attiva e si lega a un tag:
+
+| Animazione | Effetto |
+|---|---|
+| Colore | soglie di valore, ognuna con riempimento, bordo e lampeggio (Bool: 0 / 1) |
+| Riempimento | riempie la forma in proporzione al valore, in una delle quattro direzioni |
+| Posizione orizzontale / verticale | sposta l'oggetto di N pixel tra il valore minimo e il massimo |
+| Larghezza / altezza | dimensione in % di quella disegnata, con il bordo fermo a scelta |
+| Rotazione | angolo da… a… con centro di rotazione impostabile |
+| Tocco | al click esegue una macro o apre una pagina |
+
+In modifica le forme si spostano e ridimensionano come gli altri oggetti e restano come
+disegnate; le animazioni agiscono in esercizio. Un'animazione con il tag senza valore valido resta
+ferma sul disegno, quella di colore diventa grigia. Senza *Tocco* le forme non intercettano i
+click. Insieme alla *Visibilità in esercizio* (nascondi / disattiva da tag) coprono le animazioni
+tipiche di un sinottico.
+
 **Macro.** *Modifica → Macro…* (Ctrl+M) apre l'editor: a sinistra le macro, a destra nome,
 conferma, evento e passi, con i tag scelti dall'elenco del progetto. Passi disponibili: *Scrivi
 valore* (un valore o il valore di un altro tag), *Inverti* (Bool), *Somma al valore*, *Impulso*
@@ -321,7 +344,7 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 184 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 190 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 

@@ -52,7 +52,7 @@ from .graphics import load_image, resolve_path
 from .macro_engine import MacroEngine
 from .project import HmiProject, PageSpec, WidgetSpec
 from .tag_bus import TagBus
-from .widgets import WIDGET_TYPES, HmiWidget, MacroButtonWidget, PageButtonWidget, create_widget
+from .widgets import WIDGET_TYPES, HmiWidget, MacroButtonWidget, PageButtonWidget, ShapeWidget, create_widget
 
 
 class PageCanvas(QWidget):
@@ -103,6 +103,9 @@ class PageCanvas(QWidget):
         if isinstance(widget, PageButtonWidget):
             widget.navigate_requested.connect(self.navigate)
             widget.set_pages(self.page_titles(), self.page.id)
+        if isinstance(widget, ShapeWidget):   # tocco: macro o pagina
+            widget.run_requested.connect(self.macro_requested)
+            widget.navigate_requested.connect(self.navigate)
         if isinstance(widget, MacroButtonWidget):
             widget.run_requested.connect(self.macro_requested)
             widget.set_macros({m.id: m for m in self.project.macros})

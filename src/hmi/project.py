@@ -94,10 +94,27 @@ class WidgetSpec:
                 name = item.get("tag") if isinstance(item, dict) else item
                 if name and str(name) not in refs:
                     refs.append(str(name))
-        for name in self.condition_tags():
+        for name in self.condition_tags() + self.animation_tags():
             if name not in refs:
                 refs.append(name)
         return refs
+
+    def animations(self) -> list[dict[str, Any]]:
+        """Animazioni delle forme grafiche (props.anim), ognuna con il suo tag."""
+        anim = self.props.get("anim")
+        return [a for a in anim.values() if isinstance(a, dict)] if isinstance(anim, dict) else []
+
+    def animation_tags(self) -> list[str]:
+        names: list[str] = []
+        for entry in self.animations():
+            if entry.get("tag") and str(entry["tag"]) not in names:
+                names.append(str(entry["tag"]))
+        return names
+
+    def touch(self) -> dict[str, Any]:
+        anim = self.props.get("anim")
+        touch = anim.get("touch") if isinstance(anim, dict) else None
+        return touch if isinstance(touch, dict) else {}
 
     def condition_tags(self) -> list[str]:
         """Tag che nascondono o disattivano il widget."""
@@ -339,6 +356,7 @@ class HmiProject:
     def macro_users(self, macro_id: str) -> list[str]:
         """Chi avvia la macro: pulsanti, pagine, altre macro (per avvisare prima di eliminarla)."""
         users = [f"pulsante {w.id}" for w in self.all_widgets() if w.type == "macro_button" and w.props.get("macro") == macro_id]
+        users += [f"oggetto {w.id} (tocco)" for w in self.all_widgets() if w.touch().get("macro") == macro_id]
         for page in self.pages:
             if macro_id in (page.on_open, page.on_close):
                 users.append(f"pagina {page.title}")
@@ -379,6 +397,10 @@ class HmiProject:
                     changed += 1
             for key in LIST_TAG_PROPS:
                 changed += _rename_in_list(widget.props.get(key), renames)
+            for entry in widget.animations():
+                if entry.get("tag") in renames:
+                    entry["tag"] = renames[entry["tag"]]
+                    changed += 1
         for macro in self.macros:
             changed += macro.rename_tags(renames)
         return changed
@@ -405,6 +427,11 @@ class HmiProject:
                 problems.append(f"widget {widget.id}: pagina di destinazione {widget.props.get('page')!r} inesistente")
             if widget.type == "macro_button" and self.macro(widget.props.get("macro")) is None:
                 problems.append(f"widget {widget.id}: macro {widget.props.get('macro')!r} inesistente")
+            touch = widget.touch()
+            if touch.get("macro") and self.macro(touch["macro"]) is None:
+                problems.append(f"widget {widget.id}: macro del tocco {touch['macro']!r} inesistente")
+            if touch.get("page") and self.page(str(touch["page"])) is None:
+                problems.append(f"widget {widget.id}: pagina del tocco {touch['page']!r} inesistente")
         page_ids, macro_ids = {p.id for p in self.pages}, {m.id for m in self.macros}
         for page in self.pages:
             for key, macro_id in (("apertura", page.on_open), ("chiusura", page.on_close)):

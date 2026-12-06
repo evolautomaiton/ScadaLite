@@ -11,12 +11,18 @@ from .multistate import MultiStateWidget
 from .numeric_display import NumericDisplayWidget
 from .numeric_input import NumericInputWidget
 from .page_button import PageButtonWidget
+from .shapes import EllipseShape, LineShape, PolygonShape, RectShape, ShapeWidget
 from .text import TextWidget
 from .trend import TrendWidget
 
 __all__ = [
     "WIDGET_TYPES",
     "BarGaugeWidget",
+    "EllipseShape",
+    "LineShape",
+    "PolygonShape",
+    "RectShape",
+    "ShapeWidget",
     "ButtonWidget",
     "GaugeWidget",
     "HmiWidget",
