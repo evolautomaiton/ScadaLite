@@ -48,6 +48,50 @@ def test_scada_sh_loads_env_file(tmp_path):
     assert result.stdout.strip() == "[1][due parole][x][x=y][tre][esistente]"
 
 
+def _installer_copy(tmp_path: Path) -> Path:
+    (tmp_path / "src/hmi/legal").mkdir(parents=True)
+    shutil.copy(ROOT / "installa.sh", tmp_path / "installa.sh")
+    shutil.copy(ROOT / "src/hmi/legal/eula.txt", tmp_path / "src/hmi/legal/eula.txt")
+    return tmp_path
+
+
+@pytest.mark.skipif(shutil.which("bash") is None or shutil.which("sha256sum") is None, reason="serve bash")
+def test_installer_requires_eula_acceptance(tmp_path):
+    root = _installer_copy(tmp_path)
+    # senza terminale e senza --accetta-eula si ferma prima di installare qualsiasi cosa
+    result = subprocess.run(["bash", str(root / "installa.sh")], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert result.returncode == 1 and "--accetta-eula" in result.stderr
+    assert sorted(p.name for p in root.iterdir()) == ["installa.sh", "src"]
+
+    # le funzioni dell'EULA: accettazione registrata, valida finché il testo non cambia
+    functions = subprocess.run(["sed", "-n", "/^step()/,/^missing()/p;/^eula_hash()/,/^# =====/p", str(root / "installa.sh")],
+                               capture_output=True, text=True, check=True).stdout
+    script = (f'ROOT="{root}"; EULA="$ROOT/src/hmi/legal/eula.txt"; EULA_RECORD="$ROOT/eula-accettata.txt"; '
+              f'accept_eula=1; RED=""; GREEN=""; YELLOW=""; CYAN=""; RESET=""\n{functions}\n'
+              'accept_eula_or_exit && eula_accepted && echo SI-ACCETTATO')
+    result = subprocess.run(["bash", "-c", script], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert "SI-ACCETTATO" in result.stdout, result.stderr
+    record = (root / "eula-accettata.txt").read_text()
+    assert "Testo: Versione 1.0" in record and "SHA-256: " in record and "Modo: opzione --accetta-eula" in record
+
+    check = subprocess.run(["bash", str(root / "installa.sh"), "--verifica"], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert "accettato da" in check.stdout
+
+    with (root / "src/hmi/legal/eula.txt").open("a") as handle:   # testo cambiato: va riaccettato
+        handle.write("\nnuova clausola\n")
+    check = subprocess.run(["bash", str(root / "installa.sh"), "--verifica"], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert "non ancora accettato" in check.stdout
+
+
+def test_windows_installer_asks_for_eula_first():
+    script = (ROOT / "windows/tools/installa.ps1").read_text(encoding="utf-8-sig")
+    assert "[switch]$AccettaEula" in script and "function Confirm-Eula" in script
+    assert script.index("\nConfirm-Eula\n") < script.index("Step \"Python $PythonVersion\"")   # prima di installare
+    assert "eula-accettata.txt" in script and "notepad.exe" in script
+    build = (ROOT / "windows/build.sh").read_text()
+    assert '"$OUT/EULA.txt"' in build and '"$OUT/LICENZA.txt"' in build
+
+
 def test_legal_texts_are_complete():
     for name in ("licenza", "eula"):
         text = (ROOT / f"src/hmi/legal/{name}.txt").read_text(encoding="utf-8")

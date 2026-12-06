@@ -4,6 +4,11 @@
 #   installa.bat -AvvioAutomatico    in più avvia SCADA all'accesso dell'utente (cartella Esecuzione automatica)
 #   installa.bat -Online             scarica i pacchetti da Internet invece di usare la cartella pacchetti
 #   installa.bat -Rimuovi            toglie collegamenti e avvio automatico (la cartella resta)
+#   installa.bat -AccettaEula        accetta l'EULA senza chiedere (installazioni automatiche)
+#
+# All'inizio viene mostrato il contratto di licenza con l'utente finale (EULA.txt), da accettare
+# per proseguire. L'accettazione è registrata in eula-accettata.txt e richiesta di nuovo solo se
+# il testo dell'EULA cambia.
 #
 # La cartella può stare dove si vuole (es. C:\SCADA): i collegamenti puntano a questa posizione,
 # quindi se la si sposta basta rilanciare installa.bat.
@@ -11,7 +16,8 @@
 param(
     [switch]$AvvioAutomatico,
     [switch]$Online,
-    [switch]$Rimuovi
+    [switch]$Rimuovi,
+    [switch]$AccettaEula
 )
 
 $ErrorActionPreference = 'Stop'
@@ -78,6 +84,43 @@ function Install-Python {
     if ($process.ExitCode -ne 0) { Fail "installazione di Python non riuscita (codice $($process.ExitCode))" }
 }
 
+# ---- EULA --------------------------------------------------------------------------------
+function Confirm-Eula {
+    Step "Contratto di licenza con l'utente finale (EULA)"
+    $eula = Join-Path $Root 'EULA.txt'
+    $record = Join-Path $Root 'eula-accettata.txt'
+    if (-not (Test-Path -LiteralPath $eula)) { Fail "EULA.txt non trovato in $Root : pacchetto incompleto" }
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $eula).Hash.ToLower()
+    $version = @(Get-Content -LiteralPath $eula -Encoding UTF8 -TotalCount 2)[-1]
+    if ((Test-Path -LiteralPath $record) -and (Select-String -LiteralPath $record -SimpleMatch "SHA-256: $hash" -Quiet)) {
+        Info "già accettato ($version)"
+        return
+    }
+    if ($AccettaEula) {
+        $how = 'opzione -AccettaEula'
+        Info 'accettato con -AccettaEula'
+    } else {
+        Info "Il testo si apre nel Blocco note (la Licenza d'uso completa è in LICENZA.txt)."
+        Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $eula + '"')
+        $answer = Read-Host "   Accetti l'EULA e la Licenza d'uso commerciale? Scrivi SI per accettare"
+        if (@('SI', 'SÌ', 'S', 'YES', 'Y') -notcontains "$answer".Trim().ToUpper()) {
+            Write-Host '   EULA non accettato: installazione annullata, nulla è stato modificato.' -ForegroundColor Red
+            exit 3
+        }
+        $how = "risposta '$answer' nella finestra di installazione"
+        Info 'EULA accettato'
+    }
+    Set-Content -LiteralPath $record -Encoding UTF8 -Value @(
+        "Accettazione dell'EULA di scada-lite",
+        "Testo: $version",
+        "SHA-256: $hash",
+        "Accettato da: $env:USERNAME su $env:COMPUTERNAME",
+        "Data: $((Get-Date).ToString('s'))",
+        "Modo: $how"
+    )
+    Info 'registrato in eula-accettata.txt'
+}
+
 # ---- collegamenti ------------------------------------------------------------------------
 function New-Shortcut([string]$Path, [string]$Arguments, [string]$Description, [int]$WindowStyle, [string]$Icon = '') {
     $shell = New-Object -ComObject WScript.Shell
@@ -139,6 +182,8 @@ if ($Rimuovi) {
 }
 
 if ($Root -match '[\[\]]') { Fail 'il percorso della cartella non deve contenere parentesi quadre' }
+
+Confirm-Eula
 
 Step "Python $PythonVersion"
 $basePython = Find-Python

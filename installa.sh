@@ -13,6 +13,12 @@
 #   --avvio-automatico    avvia SCADA all'accesso dell'utente
 #   --senza-menu          non crea le voci nel menu delle applicazioni
 #   --rimuovi             toglie voci di menu, avvio automatico e servizi CAN (la cartella resta)
+#   --accetta-eula        accetta l'EULA senza chiedere (installazioni automatiche): vale come
+#                         accettazione da parte di chi lancia il comando
+#
+# All'inizio viene mostrato il contratto di licenza con l'utente finale (EULA), da accettare per
+# proseguire. L'accettazione è registrata in eula-accettata.txt e richiesta di nuovo solo se il
+# testo dell'EULA cambia.
 #
 # Cosa fa: trova (o installa) Python 3.11+, installa le librerie di sistema per l'HMI Qt e gli
 # strumenti CAN, crea .venv con tutte le dipendenze (OPC UA, Rockwell, Omron, Modbus, CAN/CANopen,
@@ -28,12 +34,14 @@ PY="$VENV/bin/python"
 MIN_PYTHON="3.11"
 APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/scada-lite.desktop"
+EULA="$ROOT/src/hmi/legal/eula.txt"
+EULA_RECORD="$ROOT/eula-accettata.txt"
 
-dev=0 check_only=0 system=1 menu=1 autostart=0 remove=0
+dev=0 check_only=0 system=1 menu=1 autostart=0 remove=0 accept_eula=0
 offline_dir="" download_dir=""
 can_specs=()
 
-usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -46,6 +54,7 @@ while [[ $# -gt 0 ]]; do
         --avvio-automatico) autostart=1 ;;
         --senza-menu) menu=0 ;;
         --rimuovi) remove=1 ;;
+        --accetta-eula) accept_eula=1 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "opzione sconosciuta: $1 (./installa.sh --help)" >&2; exit 2 ;;
     esac
@@ -271,6 +280,48 @@ serial_group() {
     return 1
 }
 
+# ---- EULA ----------------------------------------------------------------------------------
+eula_hash() { sha256sum "$EULA" | cut -d' ' -f1; }
+
+eula_accepted() {  # già accettata questa versione esatta del testo?
+    [[ -f "$EULA" && -f "$EULA_RECORD" ]] && grep -q "SHA-256: $(eula_hash)" "$EULA_RECORD"
+}
+
+accept_eula_or_exit() {
+    step "Contratto di licenza con l'utente finale (EULA)"
+    [[ -f "$EULA" ]] || fail "testo dell'EULA non trovato ($EULA): copia del programma incompleta"
+    if eula_accepted; then
+        ok "già accettato ($(sed -n '2p' "$EULA"))"
+        return
+    fi
+    local how answer
+    if (( accept_eula )); then
+        how="opzione --accetta-eula"
+        ok "accettato con --accetta-eula"
+    else
+        [[ -t 0 && -t 1 ]] || fail "l'EULA va accettato: lanciare da un terminale, oppure con --accetta-eula"
+        echo "     Si apre il testo dell'EULA (frecce o spazio per scorrere, q per chiudere)."
+        echo "     La Licenza d'uso commerciale completa è in src/hmi/legal/licenza.txt."
+        read -r -p "     Invio per leggere... " _
+        if command -v less >/dev/null 2>&1; then less "$EULA"; else more "$EULA"; fi
+        read -r -p "   Accetti l'EULA e la Licenza d'uso commerciale? Scrivi «si» per accettare: " answer
+        case "${answer,,}" in
+            si|sì|s|yes|y) how="risposta «$answer» nel terminale" ;;
+            *) echo "   ${RED}✗ EULA non accettato: installazione annullata, nulla è stato modificato.${RESET}" >&2; exit 3 ;;
+        esac
+        ok "EULA accettato"
+    fi
+    {
+        echo "Accettazione dell'EULA di scada-lite"
+        echo "Testo: $(sed -n '2p' "$EULA")"
+        echo "SHA-256: $(eula_hash)"
+        echo "Accettato da: ${USER:-$(id -un)} su $(hostname)"
+        echo "Data: $(date -Iseconds)"
+        echo "Modo: $how"
+    } >"$EULA_RECORD"
+    info "registrato in $(basename "$EULA_RECORD")"
+}
+
 # =============================================================================================
 echo "${BOLD}scada-lite - installazione in $ROOT${RESET}"
 
@@ -286,6 +337,18 @@ if [[ -n "$download_dir" ]]; then
     ok "$(ls "$download_dir" | wc -l) pacchetti in $download_dir per Python $(python_version "$base") $(uname -m)"
     info "sul PC di destinazione: ./installa.sh --pacchetti $download_dir"
     exit 0
+fi
+
+# ---- 0. EULA ----
+if (( check_only )); then
+    step "EULA"
+    if eula_accepted; then
+        ok "accettato da $(sed -n 's/^Accettato da: //p' "$EULA_RECORD") il $(sed -n 's/^Data: //p' "$EULA_RECORD")"
+    else
+        missing "EULA non ancora accettato (si accetta lanciando ./installa.sh)"
+    fi
+else
+    accept_eula_or_exit
 fi
 
 # ---- 1. pacchetti di sistema ----

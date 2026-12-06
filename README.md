@@ -61,6 +61,9 @@ tests/                 pytest (core, OPC UA end-to-end, logger, HMI offscreen)
 ```
 
 Lo script (rilanciabile, aggiorna solo ciò che serve):
+- mostra l'EULA e chiede di accettarlo (si scrive «si»); l'accettazione è registrata in
+  `eula-accettata.txt` (utente, PC, data, impronta SHA-256 del testo) e richiesta di nuovo solo se il
+  testo cambia. Per le installazioni automatiche: `--accetta-eula`;
 - installa con `apt`, `dnf`, `zypper` o `pacman` (chiede la password di sudo) le librerie xcb/OpenGL
   di Qt per l'HMI e `can-utils`; se manca un Python 3.11+ con `venv`, installa anche quello;
 - crea `.venv` e installa scada-lite in modalità modificabile con tutte le dipendenze: OPC UA,
@@ -78,6 +81,7 @@ Altre opzioni:
 | `--avvio-automatico` | avvia SCADA all'accesso dell'utente |
 | `--scarica DIR` / `--pacchetti DIR` | prepara i pacchetti su un PC con Internet, poi installa senza Internet (stessa architettura e versione di Python) |
 | `--senza-sistema` | niente sudo: solo l'ambiente Python |
+| `--accetta-eula` | accetta l'EULA senza chiedere (installazioni automatiche) |
 | `--senza-menu`, `--rimuovi` | senza voci di menu / toglie menu, avvio automatico e servizi CAN |
 
 `scada.sh` legge, se esiste, `config/ambiente.env` (`NOME=valore`, una per riga: indirizzi dei PLC,
@@ -110,7 +114,8 @@ La cartella contiene l'installer di Python 3.12, scada-lite e tutte le dipendenz
 64 bit, comprese quelle dei driver (pycomm3, pyserial, python-can): l'installazione funziona senza
 Internet. Contiene anche la configurazione attuale di `config/` e gli script:
 
-- `installa.bat` installa Python se manca, crea `.venv` con tutte le librerie, ne verifica
+- `installa.bat` mostra l'EULA nel Blocco note e chiede di accettarlo (`-AccettaEula` per le
+  installazioni automatiche; registrato in `eula-accettata.txt`), poi installa Python se manca, crea `.venv` con tutte le librerie, ne verifica
   l'importazione e crea i collegamenti (desktop e menu Start > SCADA), senza diritti di
   amministratore. Con `-AvvioAutomatico` avvia SCADA all'accesso dell'utente.
 - `scada.bat start|stop|status|logs` fa lo stesso lavoro di `scada.sh`. Le variabili d'ambiente
@@ -485,7 +490,7 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 234 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 236 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
