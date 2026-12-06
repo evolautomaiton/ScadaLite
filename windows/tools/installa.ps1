@@ -171,7 +171,10 @@ if ($Online) {
 }
 # il pacchetto scada-lite si reinstalla sempre: la versione resta 0.1.0 anche quando il codice cambia
 Invoke-Checked $Py $pipArgs
-Invoke-Checked $Py @('-c', 'import hmi, plc_daemon, tag_logger; from PySide6 import QtWidgets, QtSvg; print(''   moduli verificati'')')
+Step 'Verifica delle librerie'
+# OPC UA, Rockwell (pycomm3), Modbus RTU (pyserial), CAN/CANopen (python-can), MariaDB, HMI
+& $Py -m scada_core.verifica_installazione
+if ($LASTEXITCODE -ne 0) { Fail "$LASTEXITCODE librerie non si importano (vedi sopra): rilancia installa.bat, oppure installa.bat -Online" }
 
 Step 'Cartelle e configurazione'
 New-Item -ItemType Directory -Force -Path (Join-Path $Root 'logs'), (Join-Path $Root 'run'), (Join-Path $Root 'pki') | Out-Null

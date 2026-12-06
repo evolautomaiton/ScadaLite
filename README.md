@@ -52,17 +52,39 @@ tests/                 pytest (core, OPC UA end-to-end, logger, HMI offscreen)
   fixtures/            copia fissa della configurazione d'esempio usata dai test
 ```
 
-## Installazione
-
-Python 3.11+.
+## Installazione su Linux
 
 ```bash
-python -m venv .venv
-# Windows:  .venv\Scripts\activate      Linux:  source .venv/bin/activate
-pip install -e ".[dev]"        # sviluppo (include PySide6-Essentials e pytest)
-# pip install -e ".[hmi]"      # postazione operatore
-# pip install -e .             # solo daemon/logger su server headless
+./installa.sh               # postazione: librerie di sistema, Python, .venv con tutte le dipendenze
+./installa.sh --dev         # sviluppo: in più pytest
+./installa.sh --verifica    # controlla soltanto cosa manca
 ```
+
+Lo script (rilanciabile, aggiorna solo ciò che serve):
+- installa con `apt`, `dnf`, `zypper` o `pacman` (chiede la password di sudo) le librerie xcb/OpenGL
+  di Qt per l'HMI e `can-utils`; se manca un Python 3.11+ con `venv`, installa anche quello;
+- crea `.venv` e installa scada-lite in modalità modificabile con tutte le dipendenze: OPC UA,
+  pycomm3 (Rockwell), pyserial (Modbus RTU), python-can (CAN/CANopen), MariaDB, PySide6;
+- verifica che ogni libreria si importi (`python -m scada_core.verifica_installazione`, utile
+  anche dopo) e che l'HMI riesca ad aprire la sessione grafica;
+- aggiunge l'utente al gruppo `dialout` (porte seriali: vale dal prossimo accesso);
+- crea le voci nel menu delle applicazioni (SCADA - Avvia, Modifica pagine, Demo, Arresta, Log).
+
+Altre opzioni:
+
+| Opzione | Effetto |
+|---|---|
+| `--can can0:250000` | servizio systemd che attiva l'interfaccia SocketCAN all'avvio e quando si collega l'adattatore (ripetibile) |
+| `--avvio-automatico` | avvia SCADA all'accesso dell'utente |
+| `--scarica DIR` / `--pacchetti DIR` | prepara i pacchetti su un PC con Internet, poi installa senza Internet (stessa architettura e versione di Python) |
+| `--senza-sistema` | niente sudo: solo l'ambiente Python |
+| `--senza-menu`, `--rimuovi` | senza voci di menu / toglie menu, avvio automatico e servizi CAN |
+
+`scada.sh` legge, se esiste, `config/ambiente.env` (`NOME=valore`, una per riga: indirizzi dei PLC,
+credenziali del DB); le variabili già definite nell'ambiente hanno la precedenza.
+
+A mano, senza lo script: `python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"`
+(oppure `.[hmi]` per una postazione operatore, `.` per un server headless).
 
 ## Avvio con lo script
 
@@ -85,9 +107,11 @@ windows/build.sh            # crea dist/scada-lite-windows/ e dist/scada-lite-wi
 ```
 
 La cartella contiene l'installer di Python 3.12, scada-lite e tutte le dipendenze per Windows
-64 bit (installazione senza Internet), la configurazione attuale di `config/` e gli script:
+64 bit, comprese quelle dei driver (pycomm3, pyserial, python-can): l'installazione funziona senza
+Internet. Contiene anche la configurazione attuale di `config/` e gli script:
 
-- `installa.bat` crea `.venv` e i collegamenti (desktop e menu Start > SCADA), senza diritti di
+- `installa.bat` installa Python se manca, crea `.venv` con tutte le librerie, ne verifica
+  l'importazione e crea i collegamenti (desktop e menu Start > SCADA), senza diritti di
   amministratore. Con `-AvvioAutomatico` avvia SCADA all'accesso dell'utente.
 - `scada.bat start|stop|status|logs` fa lo stesso lavoro di `scada.sh`. Le variabili d'ambiente
   (endpoint dei PLC, credenziali del DB) vanno in `config\ambiente.env`.
@@ -457,7 +481,7 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 228 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 232 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 

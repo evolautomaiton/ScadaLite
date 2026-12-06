@@ -51,7 +51,17 @@ Dalle icone del menu Start > SCADA, oppure da cmd in questa cartella:
 
 I log sono nella cartella logs.
 
+DRIVER DEI PLC
+
+Le librerie di tutti i driver sono installate da installa.bat: OPC UA, Rockwell/Allen-Bradley
+(EtherNet/IP), Omron (FINS), Modbus TCP e RTU, CAN bus e CANopen. Per l'hardware serve in più:
+  - Modbus RTU con adattatore USB-RS485: il driver dell'adattatore (es. FTDI, CH340); la porta
+    appare in Gestione dispositivi come COMx, da indicare nella connessione.
+  - CAN / CANopen: il driver dell'adattatore del costruttore (es. PEAK "PCAN-Basic",
+    Kvaser, IXXAT); nella connessione interfaccia pcan e canale PCAN_USBBUS1, e così via.
+
 Firewall: OPC UA usa la porta 4840 in uscita verso il PLC, MariaDB la 3306.
+Rockwell usa la porta 44818, Omron FINS la 9600 (UDP), Modbus TCP la 502.
 Di solito non serve configurare nulla. Il PLC simulato ascolta solo su questo PC.
 
 

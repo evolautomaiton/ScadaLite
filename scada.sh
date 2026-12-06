@@ -17,6 +17,8 @@
 #   -c FILE      configurazione (default: config/plant.yaml)
 #
 # Variabili d'ambiente utili: PLC_ENDPOINT, PLC_USER, PLC_PASSWORD, DB_HOST, DB_USER, DB_PASSWORD.
+# Si possono scrivere anche in config/ambiente.env (NOME=valore, una per riga): quelle già
+# definite nell'ambiente hanno la precedenza.
 
 set -uo pipefail
 
@@ -81,6 +83,22 @@ PYEOF
 
 port_open() { timeout 1 bash -c "</dev/tcp/$1/$2" 2>/dev/null; }
 
+load_env_file() {  # variabili da config/ambiente.env (NOME=valore); quelle già definite hanno la precedenza
+    local file line name value
+    file="$(dirname "$CONFIG")/ambiente.env"
+    [[ -f "$file" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        [[ "$line" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=(.*)$ ]] || continue
+        name="${BASH_REMATCH[1]}"
+        value="${BASH_REMATCH[2]}"
+        value="${value#"${value%%[![:space:]]*}"}"; value="${value%"${value##*[![:space:]]}"}"
+        if [[ ${#value} -ge 2 && ( ( "$value" == \"*\" ) || ( "$value" == \'*\' ) ) ]]; then value="${value:1:${#value}-2}"; fi
+        [[ -z "${!name+x}" ]] && export "$name=$value"
+    done <"$file"
+    return 0
+}
+
 start_component() {  # start_component nome argomenti...
     local name="$1"; shift
     if [[ -n "$(pids_of "$name")" ]]; then
@@ -115,8 +133,9 @@ cmd_start() {
         esac
         shift
     done
-    [[ -x "$PY" ]] || { fail "ambiente virtuale mancante: python -m venv .venv && .venv/bin/pip install -e '.[dev]'"; exit 1; }
+    [[ -x "$PY" ]] || { fail "ambiente Python mancante: lanciare ./installa.sh"; exit 1; }
     [[ -f "$CONFIG" ]] || { fail "configurazione non trovata: $CONFIG"; exit 1; }
+    load_env_file
     mkdir -p "$LOG_DIR"
 
     read -r host port < <(endpoint_host_port)
@@ -165,6 +184,7 @@ cmd_stop() {
 
 cmd_status() {
     local name pids
+    load_env_file
     echo "${BOLD}scada-lite${RESET} — $ROOT"
     for name in "${ORDER[@]}"; do
         pids="$(pids_of "$name")"
