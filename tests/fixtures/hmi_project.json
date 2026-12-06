@@ -222,6 +222,41 @@
           }
         },
         {
+          "id": "ms_recipe",
+          "type": "multistate",
+          "tag": "Recipe_Number",
+          "x": 160,
+          "y": 360,
+          "width": 200,
+          "height": 50,
+          "props": {
+            "states": [
+              {
+                "value": 0,
+                "text": "Nessuna ricetta",
+                "background": "#5a6470"
+              },
+              {
+                "value": 1,
+                "text": "Ricetta A",
+                "background": "#2980b9"
+              },
+              {
+                "value": 2,
+                "text": "Ricetta B",
+                "background": "#8e44ad"
+              },
+              {
+                "text": "Ricetta {value}?",
+                "background": "#2b3036",
+                "color": "#f39c12",
+                "border_color": "#f39c12",
+                "blink": true
+              }
+            ]
+          }
+        },
+        {
           "id": "img_tank",
           "type": "image",
           "x": 420,

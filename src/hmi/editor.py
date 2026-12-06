@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 import yaml
-from PySide6.QtCore import QMimeData, QPoint, QSize, Qt
-from PySide6.QtGui import QColor, QDrag, QFontDatabase, QIcon, QPainter, QPixmap, QRegion
+from PySide6.QtCore import QMimeData, QModelIndex, QPoint, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QDrag, QFontDatabase, QIcon, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -33,11 +33,16 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -49,6 +54,8 @@ from .graphics import IMAGE_FILTER, project_relative
 from .project import MAX_PAGE_SIZE, MIN_PAGE_SIZE, PAGE_FITS, SCALE_LABELS, SCALE_MODES, CanvasSpec, PageSpec, WidgetSpec
 from .tag_bus import TagBus
 from .widgets import WIDGET_TYPES, HmiWidget, PropDef
+from .graphics import FITS
+from .widgets.multistate import STATE_DEFAULTS, STYLE_FIELDS, compact_state, normalize_states
 from .widgets.trend import SERIES_COLORS, normalize_series
 
 WIDGET_MIME = "application/x-scada-lite-widget"
@@ -336,6 +343,287 @@ class _SeriesEdit(QWidget):
         return [dict(self.list.item(i).data(Qt.ItemDataRole.UserRole)) for i in range(self.list.count())]
 
 
+class _StateItemDelegate(QStyledItemDelegate):
+    """Riga di uno stato disegnata con i suoi colori di fondo, testo e bordo (anteprima);
+    la selezione è un contorno arancione, così i colori restano visibili."""
+
+    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
+        size = super().sizeHint(option, index)
+        return QSize(size.width(), max(size.height(), option.fontMetrics.height()) + 10)
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        state = index.data(Qt.ItemDataRole.UserRole) or {}
+        rect = option.rect.adjusted(2, 2, -2, -2)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        background = QColor(state.get("background") or "")
+        border = QColor(state.get("border_color") or "")
+        painter.setBrush(background if background.isValid() else Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(border, 2) if border.isValid() else Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 3, 3)
+        if option.state & QStyle.StateFlag.State_Selected:
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor("#f39c12"), 2, Qt.PenStyle.DashLine))
+            painter.drawRoundedRect(QRectF(option.rect).adjusted(1, 1, -1, -1), 4, 4)
+        color = QColor(state.get("color") or "")
+        painter.setPen(color if color.isValid() else QColor(STATE_DEFAULTS["color"]))
+        painter.drawText(rect.adjusted(8, 0, -6, 0), int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), index.data())
+        painter.restore()
+
+
+class _StatesEdit(QWidget):
+    """Stati di un multistato: elenco (con anteprima dei colori) e, sotto, i parametri dello stato
+    selezionato. Duplica copia lo stato con il valore successivo; "Copia su tutti" porta i
+    parametri dello stato selezionato su tutti gli altri, da ritoccare poi uno per uno."""
+
+    def __init__(self, states: list[dict[str, Any]], base_dir: Path) -> None:
+        super().__init__()
+        self._loading = False
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.list = QListWidget()
+        self.list.setMinimumHeight(150)
+        self.list.setSpacing(1)
+        self.list.setStyleSheet("QListWidget { background:#1e2329; }")
+        self.list.setItemDelegate(_StateItemDelegate(self.list))
+        layout.addWidget(self.list)
+
+        tools = QHBoxLayout()
+        self.add_button = QPushButton("Aggiungi")
+        self.add_button.setToolTip("Nuovo stato con il valore successivo")
+        self.add_button.clicked.connect(self.add_state)
+        self.duplicate_button = QPushButton("Duplica")
+        self.duplicate_button.setToolTip("Copia lo stato selezionato con il valore successivo")
+        self.duplicate_button.clicked.connect(self.duplicate_state)
+        self.copy_button = QToolButton()
+        self.copy_button.setText("Copia su tutti")
+        self.copy_button.setToolTip("Applica i parametri dello stato selezionato a tutti gli altri stati")
+        self.copy_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.copy_button)
+        menu.addAction("Aspetto (colori, bordo, immagine, lampeggio)", lambda: self.copy_to_all(STYLE_FIELDS))
+        menu.addAction("Aspetto e testo", lambda: self.copy_to_all(STYLE_FIELDS + ("text",)))
+        self.copy_button.setMenu(menu)
+        tools.addWidget(self.add_button)
+        tools.addWidget(self.duplicate_button)
+        tools.addWidget(self.copy_button)
+        for text, tip, slot in (
+            ("↑", "Sposta su", lambda: self._move(-1)),
+            ("↓", "Sposta giù", lambda: self._move(1)),
+            ("Rimuovi", "Rimuovi lo stato selezionato", self.remove_state),
+        ):
+            button = QPushButton(text)
+            button.setToolTip(tip)
+            button.clicked.connect(slot)
+            if len(text) == 1:
+                button.setFixedWidth(30)
+            tools.addWidget(button)
+        tools.addStretch(1)
+        layout.addLayout(tools)
+
+        # parametri dello stato selezionato
+        self.detail = QGroupBox("Stato selezionato")
+        form = QFormLayout(self.detail)
+        value_row = QHBoxLayout()
+        self.value_spin = QSpinBox()
+        self.value_spin.setRange(-2_147_483_648, 2_147_483_647)
+        self.other_check = QCheckBox("tutti gli altri valori")
+        self.other_check.setToolTip("Stato mostrato quando il tag ha un valore non programmato (uno solo)")
+        value_row.addWidget(self.value_spin, 1)
+        value_row.addWidget(self.other_check)
+        form.addRow("Valore", value_row)
+        self.text_edit = QLineEdit()
+        self.text_edit.setPlaceholderText("{value} e {unit}: valore e unità del tag")
+        form.addRow("Testo", self.text_edit)
+        self.background_edit = _ColorEdit("", None)
+        form.addRow("Colore di fondo", self.background_edit)
+        self.color_edit = _ColorEdit("", None)
+        form.addRow("Colore testo", self.color_edit)
+        self.border_edit = _ColorEdit("", None)
+        form.addRow("Colore bordo", self.border_edit)
+        self.image_edit = _FileEdit("", base_dir, "nessuna immagine")
+        form.addRow("Immagine di fondo", self.image_edit)
+        self.fit_combo = QComboBox()
+        self.fit_combo.addItems(list(FITS))
+        form.addRow("Adattamento immagine", self.fit_combo)
+        self.blink_check = QCheckBox("lampeggiante")
+        form.addRow("", self.blink_check)
+        layout.addWidget(self.detail)
+
+        self.value_spin.valueChanged.connect(self._store)
+        self.other_check.toggled.connect(self._other_toggled)
+        self.text_edit.textChanged.connect(self._store)
+        for edit in (self.background_edit, self.color_edit, self.border_edit, self.image_edit):
+            edit.line.textChanged.connect(self._store)
+        self.fit_combo.currentTextChanged.connect(self._store)
+        self.blink_check.toggled.connect(self._store)
+        self.list.currentRowChanged.connect(self._load)
+
+        for state in normalize_states(states):
+            self._add_item(state)
+        if self.list.count():
+            self.list.setCurrentRow(0)
+        self._update_buttons()
+
+    # ---- elenco ----
+    def states(self) -> list[dict[str, Any]]:
+        return [dict(self.list.item(i).data(Qt.ItemDataRole.UserRole)) for i in range(self.list.count())]
+
+    def _add_item(self, state: dict[str, Any], row: int | None = None) -> QListWidgetItem:
+        item = QListWidgetItem()
+        item.setData(Qt.ItemDataRole.UserRole, dict(state))
+        self._refresh_item(item)
+        if row is None:
+            self.list.addItem(item)
+        else:
+            self.list.insertItem(row, item)
+        return item
+
+    @staticmethod
+    def _refresh_item(item: QListWidgetItem) -> None:
+        state = item.data(Qt.ItemDataRole.UserRole)
+        value = "altri valori" if state.get("value") is None else str(state["value"])
+        extras = [w for w, on in (("immagine", state.get("image")), ("lampeggia", state.get("blink"))) if on]
+        item.setText(f"{value:>6}   {state.get('text') or '(senza testo)'}" + (f"   [{', '.join(extras)}]" if extras else ""))
+        item.setToolTip(f"bordo {state.get('border_color') or 'nessuno'}")
+
+    def _next_value(self) -> int:
+        values = [s["value"] for s in self.states() if s.get("value") is not None]
+        return max(values) + 1 if values else 0
+
+    def _insert_row(self) -> int:
+        """Riga dove inserire un nuovo stato: prima di "altri valori", che conviene resti in fondo."""
+        for i, state in enumerate(self.states()):
+            if state.get("value") is None:
+                return i
+        return self.list.count()
+
+    def add_state(self) -> None:
+        state = dict(STATE_DEFAULTS)
+        state["value"] = self._next_value()
+        state["text"] = f"Stato {state['value']}"
+        self.list.setCurrentItem(self._add_item(state, self._insert_row()))
+        self._update_buttons()
+
+    def duplicate_state(self) -> None:
+        item = self.list.currentItem()
+        if item is None:
+            return
+        state = dict(item.data(Qt.ItemDataRole.UserRole))
+        state["value"] = self._next_value()
+        row = self.list.currentRow() + 1 if item.data(Qt.ItemDataRole.UserRole).get("value") is not None else self._insert_row()
+        self.list.setCurrentItem(self._add_item(state, row))
+        self._update_buttons()
+
+    def copy_to_all(self, fields: tuple[str, ...]) -> None:
+        current = self.list.currentItem()
+        if current is None:
+            return
+        source = current.data(Qt.ItemDataRole.UserRole)
+        for i in range(self.list.count()):
+            item = self.list.item(i)
+            if item is current:
+                continue
+            state = dict(item.data(Qt.ItemDataRole.UserRole))
+            state.update({key: source.get(key, STATE_DEFAULTS[key]) for key in fields})
+            item.setData(Qt.ItemDataRole.UserRole, state)
+            self._refresh_item(item)
+
+    def remove_state(self) -> None:
+        row = self.list.currentRow()
+        if row >= 0:
+            self.list.takeItem(row)
+        self._update_buttons()
+
+    def _move(self, delta: int) -> None:
+        row = self.list.currentRow()
+        target = row + delta
+        if row < 0 or not 0 <= target < self.list.count():
+            return
+        item = self.list.takeItem(row)
+        self.list.insertItem(target, item)
+        self.list.setCurrentRow(target)
+
+    def _update_buttons(self) -> None:
+        has = self.list.currentItem() is not None
+        for widget in (self.duplicate_button, self.copy_button, self.detail):
+            widget.setEnabled(has)
+        self.copy_button.setEnabled(has and self.list.count() > 1)
+
+    # ---- parametri dello stato selezionato ----
+    def _load(self, row: int) -> None:
+        self._update_buttons()
+        if row < 0:
+            return
+        state = self.list.item(row).data(Qt.ItemDataRole.UserRole)
+        self._loading = True
+        try:
+            other = state.get("value") is None
+            self.other_check.setChecked(other)
+            self.value_spin.setEnabled(not other)
+            self.value_spin.setValue(0 if other else int(state["value"]))
+            self.text_edit.setText(str(state.get("text") or ""))
+            self.background_edit.line.setText(str(state.get("background") or ""))
+            self.color_edit.line.setText(str(state.get("color") or ""))
+            self.border_edit.line.setText(str(state.get("border_color") or ""))
+            self.image_edit.line.setText(str(state.get("image") or ""))
+            self.fit_combo.setCurrentText(str(state.get("image_fit") or "contain"))
+            self.blink_check.setChecked(bool(state.get("blink")))
+        finally:
+            self._loading = False
+
+    def _other_toggled(self, checked: bool) -> None:
+        if self._loading:
+            return
+        self.value_spin.setEnabled(not checked)
+        if checked:  # un solo stato per gli altri valori: quello che c'era prende un valore libero
+            current = self.list.currentItem()
+            for i in range(self.list.count()):
+                item = self.list.item(i)
+                state = item.data(Qt.ItemDataRole.UserRole)
+                if item is not current and state.get("value") is None:
+                    state = dict(state, value=self._next_value())
+                    item.setData(Qt.ItemDataRole.UserRole, state)
+                    self._refresh_item(item)
+        else:
+            self._loading = True
+            self.value_spin.setValue(self._next_value())
+            self._loading = False
+        self._store()
+
+    def _store(self, *_: Any) -> None:
+        item = self.list.currentItem()
+        if self._loading or item is None:
+            return
+        state = dict(item.data(Qt.ItemDataRole.UserRole))
+        state.update(
+            value=None if self.other_check.isChecked() else self.value_spin.value(),
+            text=self.text_edit.text(),
+            background=self.background_edit.text(),
+            color=self.color_edit.text(),
+            border_color=self.border_edit.text(),
+            image=self.image_edit.text(),
+            image_fit=self.fit_combo.currentText(),
+            blink=self.blink_check.isChecked(),
+        )
+        item.setData(Qt.ItemDataRole.UserRole, state)
+        self._refresh_item(item)
+
+    def value(self) -> list[dict[str, Any]]:
+        """Stati da salvare; ValueError se due stati hanno lo stesso valore o un colore non è valido."""
+        seen: dict[int, str] = {}
+        for state in self.states():
+            number = state.get("value")
+            label = state.get("text") or f"valore {number}"
+            if number is not None:
+                if number in seen:
+                    raise ValueError(f"Stati: il valore {number} è usato sia da {seen[number]!r} sia da {label!r}")
+                seen[number] = label
+            for key, name in (("background", "colore di fondo"), ("color", "colore testo"), ("border_color", "colore bordo")):
+                if state.get(key) and not QColor(state[key]).isValid():
+                    raise ValueError(f"Stati: {name} {state[key]!r} non valido ({label})")
+        return [compact_state(s) for s in self.states()]
+
+
 class _PropField:
     """Campo del modulo per una `PropDef`; `value()` restituisce (presente, valore) o solleva ValueError."""
 
@@ -392,6 +680,8 @@ class _PropField:
             self.editor = _FileEdit(str(current) if present and current else "", base_dir, placeholder)
         elif kind == "series":
             self.editor = _SeriesEdit(list(current or []) if present else [], registry)
+        elif kind == "states":
+            self.editor = _StatesEdit(list(current or []) if present else [], base_dir)
         else:
             text = ""
             if present and current is not None:
@@ -415,6 +705,9 @@ class _PropField:
         elif d.kind == "series":
             series = self.editor.value()  # type: ignore[attr-defined]
             return (bool(series) or self._initially_present), series
+        elif d.kind == "states":
+            states = self.editor.value()  # type: ignore[attr-defined]
+            return (bool(states) or self._initially_present), states
         else:
             if d.kind == "text":
                 text = self.editor.toPlainText()  # type: ignore[attr-defined]

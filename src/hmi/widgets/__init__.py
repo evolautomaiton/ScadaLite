@@ -5,6 +5,7 @@ from .bar_gauge import BarGaugeWidget
 from .button import ButtonWidget
 from .image import ImageWidget
 from .led import LedWidget
+from .multistate import MultiStateWidget
 from .numeric_display import NumericDisplayWidget
 from .numeric_input import NumericInputWidget
 from .page_button import PageButtonWidget
@@ -18,6 +19,7 @@ __all__ = [
     "HmiWidget",
     "ImageWidget",
     "LedWidget",
+    "MultiStateWidget",
     "NumericDisplayWidget",
     "NumericInputWidget",
     "PageButtonWidget",

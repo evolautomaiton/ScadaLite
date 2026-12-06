@@ -843,3 +843,87 @@ def test_page_dialog_scale_and_project_default(tmp_path, qapp):
     assert dialog.apply() and project.canvas.scale == "none" and page.scale is None
     assert project.page_scale(project.page("trend")) == "none"
 
+
+# ---- multistato ------------------------------------------------------------------
+MS_STATES = [
+    {"value": 0, "text": "Fermo", "background": "#5a6470"},
+    {"value": 1, "text": "Marcia", "background": "#2ecc40", "blink": True},
+    {"value": 2, "text": "Ricetta {value}", "image": "images/missing.svg"},
+    {"text": "Sconosciuto {value}", "background": "#2b3036"},
+]
+
+
+def test_multistate_picks_state_by_value(bus, registry):
+    widget = make(bus, registry, "multistate", "Recipe_Number", states=MS_STATES)
+    assert widget.current_state() is None                       # in esercizio senza valore: trattino
+    publish(bus, "Recipe_Number", 1)
+    state = widget.current_state()
+    assert state["text"] == "Marcia" and state["background"] == "#2ecc40"
+    assert widget._blink.isActive()                              # stato lampeggiante
+    publish(bus, "Recipe_Number", 2)
+    assert widget.state_text(widget.current_state()) == "Ricetta 2" and not widget._blink.isActive()
+    assert "missing.svg" in widget.config_problem()              # immagine dello stato non trovata
+    publish(bus, "Recipe_Number", 7)                            # valore non programmato
+    assert widget.state_text(widget.current_state()) == "Sconosciuto 7"
+    publish(bus, "Recipe_Number", 0.0)                          # float intero e bool valgono come interi
+    assert widget.current_state()["text"] == "Fermo"
+    publish(bus, "Recipe_Number", True)
+    assert widget.current_state()["text"] == "Marcia"
+    publish(bus, "Recipe_Number", 1, Quality.BAD)               # qualità non buona: stato attenuato, niente lampeggio
+    assert widget.current_state()["text"] == "Marcia" and not widget._blink.isActive()
+
+    no_other = make(bus, registry, "multistate", "Recipe_Number", states=MS_STATES[:2])
+    publish(bus, "Recipe_Number", 9)
+    assert no_other.current_state() is None and "senza stato programmato" in no_other.config_problem()
+    widget.grab()                                               # si disegna in tutti i casi senza errori
+    no_other.grab()
+
+
+def test_multistate_preview_in_edit_mode(bus, registry):
+    widget = make(bus, registry, "multistate", "Recipe_Number", states=MS_STATES)
+    widget.set_edit_mode(True)
+    assert widget.current_state()["text"] == "Fermo"            # anteprima del primo stato
+    unbound = make(bus, registry, "multistate", None, states=MS_STATES)
+    assert unbound.current_state()["text"] == "Fermo"
+
+
+def test_multistate_states_editor(bus, registry, tmp_path):
+    from hmi.editor import PropertiesDialog
+
+    spec = WidgetSpec(id="ms", type="multistate", x=0, y=0, width=180, height=50, tag="Recipe_Number",
+                      props={"states": [dict(s) for s in MS_STATES], "font_size": 20})
+    dialog = PropertiesDialog(spec, registry, {"ms"}, (960, 560), base_dir=tmp_path)
+    editor = next(f.editor for f in dialog.fields if f.definition.key == "states")
+    assert editor.list.count() == 4 and editor.list.currentRow() == 0
+
+    editor.duplicate_state()                                     # copia di "Fermo" con valore 3, subito sotto
+    assert editor.list.currentRow() == 1
+    copy = editor.states()[1]
+    assert (copy["value"], copy["text"], copy["background"]) == (3, "Fermo", "#5a6470")
+
+    editor.text_edit.setText("Manutenzione")                     # le modifiche vanno sullo stato selezionato
+    editor.background_edit.line.setText("#f1c40f")
+    editor.blink_check.setChecked(True)
+    assert editor.states()[1]["text"] == "Manutenzione" and editor.states()[1]["blink"]
+
+    editor.copy_to_all(("background", "color", "border_color", "image", "image_fit", "blink"))
+    assert all(s["background"] == "#f1c40f" and s["blink"] for s in editor.states())
+    assert [s["text"] for s in editor.states()] == ["Fermo", "Manutenzione", "Marcia", "Ricetta {value}", "Sconosciuto {value}"]
+
+    editor.add_state()                                           # nuovo stato prima di "altri valori"
+    assert editor.states()[-2]["value"] == 4 and editor.states()[-1]["value"] is None
+
+    editor.list.setCurrentRow(0)                                 # "altri valori" passa a un altro stato
+    editor.other_check.setChecked(True)
+    values = [s["value"] for s in editor.states()]
+    assert values.count(None) == 1 and values[0] is None and values[-1] == 5
+
+    built = dialog.build_spec()
+    assert built.props["font_size"] == 20
+    saved = built.props["states"]
+    assert "value" not in saved[0] and saved[1] == {"value": 3, "text": "Manutenzione", "background": "#f1c40f", "blink": True}
+
+    editor.list.setCurrentRow(1)
+    editor.value_spin.setValue(1)                                # valore già usato da "Marcia"
+    with pytest.raises(ValueError, match="valore 1"):
+        dialog.build_spec()

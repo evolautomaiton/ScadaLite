@@ -46,7 +46,7 @@ src/
   plc_daemon/          OpcUaTagSource, backoff, PLC simulato, CLI
   tag_logger/          politiche periodic/on_change, coda a lotti, MariaDBStore, migrazioni
   hmi/                 TagBus, SourceBridge, finestra, editor, editor dei tag, allarmi, trend, immagini
-    widgets/           button, led, numeric_display, numeric_input, bar_gauge, text, image, trend, page_button
+    widgets/           button, led, numeric_display, numeric_input, bar_gauge, text, image, multistate, trend, page_button
 tests/                 pytest (core, OPC UA end-to-end, logger, HMI offscreen)
   fixtures/            copia fissa della configurazione d'esempio usata dai test
 ```
@@ -249,7 +249,7 @@ Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico 
 | **Multistato** | un tag numerico (Int, Word, DInt, Bool…) mostrato come uno degli stati programmati: per ogni stato valore, testo, colore di fondo, colore testo, colore bordo, immagine di fondo e lampeggio. Uno stato può valere per *tutti gli altri valori* (es. `Stato {value}?`). Nell'editor: *Aggiungi*, *Duplica* (copia lo stato selezionato con il valore successivo), *Copia su tutti* (porta aspetto, o aspetto e testo, dello stato selezionato su tutti gli altri, da ritoccare poi uno per uno). |
 | **Trend** | una o più serie (tag e colore), intervallo scelto dall'operatore (1 min … 24 h), cursore con ora e valori sotto il mouse, linee interrotte quando la qualità non è GOOD, tag booleani a gradino. |
 
-Testo e immagini in esercizio non intercettano i click: i comandi sottostanti restano utilizzabili.
+Testo, immagini e multistato in esercizio non intercettano i click: i comandi sottostanti restano utilizzabili.
 I file scelti fuori dalla cartella del progetto possono essere copiati in `config/images/`, così
 il progetto resta trasferibile; nel JSON i percorsi sono relativi alla cartella del progetto.
 
@@ -300,7 +300,7 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 171 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 174 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
