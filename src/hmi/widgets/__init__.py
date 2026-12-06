@@ -3,6 +3,7 @@
 from .base import WIDGET_TYPES, HmiWidget, PropDef, UnknownWidget, create_widget, register_widget
 from .bar_gauge import BarGaugeWidget
 from .button import ButtonWidget
+from .gauge import GaugeWidget
 from .image import ImageWidget
 from .led import LedWidget
 from .multistate import MultiStateWidget
@@ -16,6 +17,7 @@ __all__ = [
     "WIDGET_TYPES",
     "BarGaugeWidget",
     "ButtonWidget",
+    "GaugeWidget",
     "HmiWidget",
     "ImageWidget",
     "LedWidget",

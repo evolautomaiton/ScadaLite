@@ -55,6 +55,7 @@ from .project import MAX_PAGE_SIZE, MIN_PAGE_SIZE, PAGE_FITS, SCALE_LABELS, SCAL
 from .tag_bus import TagBus
 from .widgets import WIDGET_TYPES, HmiWidget, PropDef
 from .graphics import FITS
+from .widgets.gauge import POINTER_COLORS, POINTER_SHAPES, compact_pointer, normalize_pointers
 from .widgets.multistate import STATE_DEFAULTS, STYLE_FIELDS, compact_state, normalize_states
 from .widgets.trend import SERIES_COLORS, normalize_series
 
@@ -341,6 +342,197 @@ class _SeriesEdit(QWidget):
 
     def value(self) -> list[dict[str, str]]:
         return [dict(self.list.item(i).data(Qt.ItemDataRole.UserRole)) for i in range(self.list.count())]
+
+
+POINTER_SHAPE_LABELS = {"triangle": "triangolo sulla scala", "needle": "lancetta sottile", "line": "tacca lunga", "dot": "pallino"}
+
+
+class _PointersEdit(QWidget):
+    """Indicatori aggiuntivi di un gauge (setpoint, limiti…): ognuno da un tag o con valore fisso,
+    con etichetta, colore e forma."""
+
+    def __init__(self, pointers: list[dict[str, Any]], registry: TagRegistry) -> None:
+        super().__init__()
+        self.registry = registry
+        self._loading = False
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.list = QListWidget()
+        self.list.setFixedHeight(96)
+        layout.addWidget(self.list)
+        tools = QHBoxLayout()
+        for text, tip, slot in (
+            ("Aggiungi", "Nuovo indicatore", self.add_pointer),
+            ("Duplica", "Copia l'indicatore selezionato", self.duplicate_pointer),
+            ("Rimuovi", "Rimuovi l'indicatore selezionato", self.remove_pointer),
+        ):
+            button = QPushButton(text)
+            button.setToolTip(tip)
+            button.clicked.connect(slot)
+            tools.addWidget(button)
+        tools.addStretch(1)
+        layout.addLayout(tools)
+
+        self.detail = QGroupBox("Indicatore selezionato")
+        form = QFormLayout(self.detail)
+        self.source_combo = QComboBox()
+        self.source_combo.addItem("Tag", "tag")
+        self.source_combo.addItem("Valore fisso", "value")
+        form.addRow("Origine", self.source_combo)
+        self.tag_combo = QComboBox()
+        self.tag_combo.setEditable(True)
+        self.tag_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        names = [t.name for t in sorted(registry, key=lambda t: t.name.lower()) if t.data_type.is_numeric or t.data_type.is_bool]
+        self.tag_combo.addItems(names)
+        completer = QCompleter(names, self.tag_combo)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self.tag_combo.setCompleter(completer)
+        form.addRow("Tag", self.tag_combo)
+        self.value_edit = QLineEdit()
+        self.value_edit.setPlaceholderText("es. 1450")
+        form.addRow("Valore fisso", self.value_edit)
+        self.label_edit = QLineEdit()
+        self.label_edit.setPlaceholderText("es. Setpoint (vuoto = non in legenda)")
+        form.addRow("Etichetta", self.label_edit)
+        self.color_edit = _ColorEdit("", None)
+        form.addRow("Colore", self.color_edit)
+        self.shape_combo = QComboBox()
+        for shape in POINTER_SHAPES:
+            self.shape_combo.addItem(POINTER_SHAPE_LABELS[shape], shape)
+        form.addRow("Forma", self.shape_combo)
+        layout.addWidget(self.detail)
+
+        self.source_combo.currentIndexChanged.connect(self._source_changed)
+        self.tag_combo.currentTextChanged.connect(self._store)
+        self.value_edit.textChanged.connect(self._store)
+        self.label_edit.textChanged.connect(self._store)
+        self.color_edit.line.textChanged.connect(self._store)
+        self.shape_combo.currentIndexChanged.connect(self._store)
+        self.list.currentRowChanged.connect(self._load)
+        for pointer in normalize_pointers(pointers):
+            self._add_item(self._editable(pointer))
+        if self.list.count():
+            self.list.setCurrentRow(0)
+        self._update_enabled()
+
+    @staticmethod
+    def _editable(pointer: dict[str, Any]) -> dict[str, Any]:
+        """Forma interna: origine esplicita e valore come testo (anche se non ancora valido)."""
+        value = pointer.get("value")
+        return {
+            "source": "tag" if pointer.get("tag") else "value",
+            "tag": pointer.get("tag") or "",
+            "value": "" if value is None else format_number_plain(value),
+            "label": pointer.get("label") or "",
+            "color": pointer.get("color") or POINTER_COLORS[0],
+            "shape": pointer.get("shape") or "triangle",
+        }
+
+    def pointers(self) -> list[dict[str, Any]]:
+        return [dict(self.list.item(i).data(Qt.ItemDataRole.UserRole)) for i in range(self.list.count())]
+
+    def _add_item(self, pointer: dict[str, Any], row: int | None = None) -> QListWidgetItem:
+        item = QListWidgetItem()
+        item.setData(Qt.ItemDataRole.UserRole, dict(pointer))
+        self._refresh_item(item)
+        self.list.addItem(item) if row is None else self.list.insertItem(row, item)
+        return item
+
+    def _refresh_item(self, item: QListWidgetItem) -> None:
+        p = item.data(Qt.ItemDataRole.UserRole)
+        pixmap = QPixmap(14, 14)
+        color = QColor(p["color"])
+        pixmap.fill(color if color.isValid() else QColor("#000000"))
+        item.setIcon(QIcon(pixmap))
+        source = p["tag"] or "(tag?)" if p["source"] == "tag" else f"= {p['value'] or '?'}"
+        item.setText(f"{p['label'] or '(senza etichetta)'}  —  {source}  ·  {POINTER_SHAPE_LABELS.get(p['shape'], p['shape'])}")
+
+    def add_pointer(self) -> None:
+        used = {p["color"] for p in self.pointers()}
+        color = next((c for c in POINTER_COLORS if c not in used), POINTER_COLORS[self.list.count() % len(POINTER_COLORS)])
+        item = self._add_item({"source": "tag", "tag": "", "value": "", "label": "", "color": color, "shape": "triangle"})
+        self.list.setCurrentItem(item)
+        self._update_enabled()
+
+    def duplicate_pointer(self) -> None:
+        item = self.list.currentItem()
+        if item is not None:
+            self.list.setCurrentItem(self._add_item(dict(item.data(Qt.ItemDataRole.UserRole)), self.list.currentRow() + 1))
+
+    def remove_pointer(self) -> None:
+        if self.list.currentRow() >= 0:
+            self.list.takeItem(self.list.currentRow())
+        self._update_enabled()
+
+    def _update_enabled(self) -> None:
+        has = self.list.currentItem() is not None
+        self.detail.setEnabled(has)
+        by_tag = self.source_combo.currentData() == "tag"
+        self.tag_combo.setEnabled(has and by_tag)
+        self.value_edit.setEnabled(has and not by_tag)
+
+    def _load(self, row: int) -> None:
+        self._update_enabled()
+        if row < 0:
+            return
+        p = self.list.item(row).data(Qt.ItemDataRole.UserRole)
+        self._loading = True
+        try:
+            self.source_combo.setCurrentIndex(self.source_combo.findData(p["source"]))
+            self.tag_combo.setCurrentText(p["tag"])
+            self.value_edit.setText(p["value"])
+            self.label_edit.setText(p["label"])
+            self.color_edit.line.setText(p["color"])
+            self.shape_combo.setCurrentIndex(max(0, self.shape_combo.findData(p["shape"])))
+        finally:
+            self._loading = False
+        self._update_enabled()
+
+    def _source_changed(self) -> None:
+        self._update_enabled()
+        self._store()
+
+    def _store(self, *_: Any) -> None:
+        item = self.list.currentItem()
+        if self._loading or item is None:
+            return
+        item.setData(Qt.ItemDataRole.UserRole, {
+            "source": self.source_combo.currentData(),
+            "tag": self.tag_combo.currentText().strip(),
+            "value": self.value_edit.text().strip(),
+            "label": self.label_edit.text().strip(),
+            "color": self.color_edit.text(),
+            "shape": self.shape_combo.currentData(),
+        })
+        self._refresh_item(item)
+
+    def value(self) -> list[dict[str, Any]]:
+        """Indicatori da salvare; ValueError con un messaggio leggibile se uno non è valido."""
+        result = []
+        for index, p in enumerate(self.pointers(), start=1):
+            name = f"Indicatore {index}" + (f" ({p['label']})" if p["label"] else "")
+            entry: dict[str, Any] = {"label": p["label"], "color": p["color"], "shape": p["shape"]}
+            if p["source"] == "tag":
+                if not p["tag"]:
+                    raise ValueError(f"{name}: scegli il tag")
+                if p["tag"] not in self.registry:
+                    raise ValueError(f"{name}: il tag {p['tag']!r} non è presente nella tabella tag")
+                entry["tag"] = p["tag"]
+            else:
+                try:
+                    entry["value"] = float(p["value"].replace(",", "."))
+                except ValueError:
+                    raise ValueError(f"{name}: valore fisso {p['value']!r} non valido") from None
+            if not QColor(p["color"]).isValid():
+                raise ValueError(f"{name}: colore {p['color']!r} non valido")
+            result.append(compact_pointer(entry))
+        return result
+
+
+def format_number_plain(value: Any) -> str:
+    number = float(value)
+    return str(int(number)) if number.is_integer() else str(number)
 
 
 class _StateItemDelegate(QStyledItemDelegate):
@@ -682,6 +874,8 @@ class _PropField:
             self.editor = _SeriesEdit(list(current or []) if present else [], registry)
         elif kind == "states":
             self.editor = _StatesEdit(list(current or []) if present else [], base_dir)
+        elif kind == "pointers":
+            self.editor = _PointersEdit(list(current or []) if present else [], registry)
         else:
             text = ""
             if present and current is not None:
@@ -705,6 +899,9 @@ class _PropField:
         elif d.kind == "series":
             series = self.editor.value()  # type: ignore[attr-defined]
             return (bool(series) or self._initially_present), series
+        elif d.kind == "pointers":
+            pointers = self.editor.value()  # type: ignore[attr-defined]
+            return (bool(pointers) or self._initially_present), pointers
         elif d.kind == "states":
             states = self.editor.value()  # type: ignore[attr-defined]
             return (bool(states) or self._initially_present), states

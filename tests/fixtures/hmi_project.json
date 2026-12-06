@@ -113,6 +113,40 @@
           }
         },
         {
+          "id": "gauge_speed",
+          "type": "gauge",
+          "tag": "Speed_Actual",
+          "x": 560,
+          "y": 280,
+          "width": 260,
+          "height": 210,
+          "label": "Velocità",
+          "props": {
+            "min": 0,
+            "max": 3000,
+            "major_step": 500,
+            "minor_step": 100,
+            "sweep": 240,
+            "style": "needle_arc",
+            "decimals": 0,
+            "zones": "2400-2700 #f1c40f; 2700-3000 #e74c3c",
+            "pointers": [
+              {
+                "tag": "Speed_Setpoint",
+                "label": "Setpoint",
+                "color": "#f5b041",
+                "shape": "triangle"
+              },
+              {
+                "value": 2500,
+                "label": "Limite",
+                "color": "#e74c3c",
+                "shape": "line"
+              }
+            ]
+          }
+        },
+        {
           "id": "nav_motore_motore",
           "type": "page_button",
           "x": 40,

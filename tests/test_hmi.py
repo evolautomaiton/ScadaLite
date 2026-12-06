@@ -927,3 +927,87 @@ def test_multistate_states_editor(bus, registry, tmp_path):
     editor.value_spin.setValue(1)                                # valore già usato da "Marcia"
     with pytest.raises(ValueError, match="valore 1"):
         dialog.build_spec()
+
+
+# ---- gauge -----------------------------------------------------------------------
+GAUGE_POINTERS = [
+    {"tag": "Speed_Setpoint", "label": "Setpoint", "color": "#f5b041", "shape": "triangle"},
+    {"value": 2500, "label": "Limite", "shape": "line"},
+]
+
+
+def test_gauge_scale_geometry_and_pointers(bus, registry):
+    from hmi.widgets.gauge import parse_zones
+
+    widget = make(bus, registry, "gauge", "Speed_Actual", min=0, max=3000, major_step=500, sweep=240, pointers=GAUGE_POINTERS)
+    assert widget.steps() == (500, 100)                                  # divisioni: 1/5 delle tacche di misura
+    assert widget.angle(0) == pytest.approx(210) and widget.angle(3000) == pytest.approx(-30)
+    assert widget.angle(1500) == pytest.approx(90)                       # metà scala in alto
+    assert widget.angle(9999) == widget.angle(3000)                      # fuori scala: fermo all'estremo
+    widget.spec.props["rotation"] = 30
+    assert widget.angle(1500) == pytest.approx(60)                       # rotazione oraria
+    widget.spec.props.update(rotation=0, major_step=None)
+    assert widget.steps()[0] == 500                                      # passo automatico
+
+    assert [p["color"] for p in widget.pointers] == ["#f5b041", "#e74c3c"]  # colore assegnato se manca
+    assert widget.pointer_value(widget.pointers[0]) is None
+    publish(bus, "Speed_Setpoint", 1800.0)
+    assert widget.pointer_value(widget.pointers[0]) == 1800.0
+    assert widget.pointer_value(widget.pointers[1]) == 2500
+    publish(bus, "Speed_Setpoint", 1800.0, Quality.BAD)
+    assert widget.pointer_value(widget.pointers[0]) is None              # qualità non buona: nascosto
+
+    assert parse_zones("0-60 #2ecc40; 60,5..80 yellow") == [(0, 60, "#2ecc40"), (60.5, 80, "yellow")]
+    with pytest.raises(ValueError):
+        parse_zones("0-60")
+    widget.spec.props["zones"] = "0-60 nocolor"
+    assert "colore" in widget.config_problem()
+
+    for sweep in (270, 240, 180, 90, 360):                               # si disegna con ogni forma
+        widget.spec.props["sweep"] = sweep
+        publish(bus, "Speed_Actual", 2150.0)
+        widget.grab()
+    widget.detach()
+    assert widget._on_pointer_value not in bus._listeners["Speed_Setpoint"]
+
+
+def test_gauge_pointers_follow_tag_rename(registry):
+    project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
+    gauge = next(w for w in project.all_widgets() if w.type == "gauge")
+    assert "Speed_Setpoint" in gauge.tag_refs()
+    project.rename_tags({"Speed_Setpoint": "SP_Velocita"})
+    assert gauge.props["pointers"][0]["tag"] == "SP_Velocita" and "SP_Velocita" in gauge.tag_refs()
+
+
+def test_gauge_pointers_editor(bus, registry, tmp_path):
+    from hmi.editor import PropertiesDialog
+
+    spec = WidgetSpec(id="g", type="gauge", x=0, y=0, width=220, height=200, tag="Speed_Actual",
+                      props={"max": 3000, "pointers": [dict(p) for p in GAUGE_POINTERS]})
+    dialog = PropertiesDialog(spec, registry, {"g"}, (960, 560), base_dir=tmp_path)
+    editor = next(f.editor for f in dialog.fields if f.definition.key == "pointers")
+    assert editor.list.count() == 2 and editor.tag_combo.isEnabled() and not editor.value_edit.isEnabled()
+
+    editor.list.setCurrentRow(1)                                         # valore fisso
+    assert editor.value_edit.text() == "2500" and not editor.tag_combo.isEnabled()
+    editor.duplicate_pointer()
+    editor.value_edit.setText("2800,5")
+    editor.label_edit.setText("Massimo")
+    editor.shape_combo.setCurrentIndex(editor.shape_combo.findData("dot"))
+    editor.add_pointer()                                                 # nuovo indicatore senza tag: rifiutato
+    with pytest.raises(ValueError, match="scegli il tag"):
+        dialog.build_spec()
+    editor.tag_combo.setCurrentText("Ghost")
+    with pytest.raises(ValueError, match="Ghost"):
+        dialog.build_spec()
+    editor.source_combo.setCurrentIndex(editor.source_combo.findData("value"))
+    editor.value_edit.setText("abc")
+    with pytest.raises(ValueError, match="abc"):
+        dialog.build_spec()
+    editor.remove_pointer()
+
+    pointers = dialog.build_spec().props["pointers"]
+    assert pointers[0] == GAUGE_POINTERS[0]
+    assert pointers[1] == {"value": 2500, "label": "Limite", "color": "#e74c3c", "shape": "line"}
+    assert pointers[2] == {"value": 2800.5, "label": "Massimo", "color": "#e74c3c", "shape": "dot"}
+

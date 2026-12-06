@@ -82,12 +82,13 @@ class WidgetSpec:
             raise ConfigError(f"{where}: valore non valido ({exc})") from None
 
     def tag_refs(self) -> list[str]:
-        """Tutti i tag usati: `tag` più quelli delle serie (trend)."""
+        """Tutti i tag usati: `tag`, serie dei trend, indicatori aggiuntivi dei gauge, condizioni."""
         refs = [self.tag] if self.tag else []
-        for item in self.props.get("series") or ():
-            name = item.get("tag") if isinstance(item, dict) else item
-            if name and str(name) not in refs:
-                refs.append(str(name))
+        for key in LIST_TAG_PROPS:
+            for item in self.props.get(key) or ():
+                name = item.get("tag") if isinstance(item, dict) else item
+                if name and str(name) not in refs:
+                    refs.append(str(name))
         for name in self.condition_tags():
             if name not in refs:
                 refs.append(name)
@@ -113,6 +114,25 @@ class WidgetSpec:
             data["disable_tag"] = self.disable_tag
             data["disable_when"] = self.disable_when
         return data
+
+
+LIST_TAG_PROPS = ("series", "pointers")   # props a elenco i cui elementi riferiscono un tag
+
+
+def _rename_in_list(items: Any, renames: dict[str, str]) -> int:
+    """Rinomina i tag di un elenco ("Tag" o {"tag": ...}); restituisce quanti ne ha cambiati."""
+    if not isinstance(items, list):
+        return 0
+    changed = 0
+    for index, item in enumerate(items):
+        name = item.get("tag") if isinstance(item, dict) else item
+        if name in renames:
+            if isinstance(item, dict):
+                item["tag"] = renames[name]
+            else:
+                items[index] = renames[name]
+            changed += 1
+    return changed
 
 
 def _flag(value: Any) -> bool:
@@ -314,23 +334,15 @@ class HmiProject:
         return {name for w in self.all_widgets() for name in w.tag_refs()}
 
     def rename_tags(self, renames: dict[str, str]) -> int:
-        """Aggiorna i riferimenti ai tag rinominati (tag del widget e serie dei trend)."""
+        """Aggiorna i riferimenti ai tag rinominati (tag del widget, condizioni, serie e indicatori)."""
         changed = 0
         for widget in self.all_widgets():
             for attr in ("tag", "hide_tag", "disable_tag"):
                 if getattr(widget, attr) in renames:
                     setattr(widget, attr, renames[getattr(widget, attr)])
                     changed += 1
-            series = widget.props.get("series")
-            if isinstance(series, list):
-                for index, item in enumerate(series):
-                    name = item.get("tag") if isinstance(item, dict) else item
-                    if name in renames:
-                        if isinstance(item, dict):
-                            item["tag"] = renames[name]
-                        else:
-                            series[index] = renames[name]
-                        changed += 1
+            for key in LIST_TAG_PROPS:
+                changed += _rename_in_list(widget.props.get(key), renames)
         return changed
 
     def widgets_using(self, tag: str) -> list[str]:
