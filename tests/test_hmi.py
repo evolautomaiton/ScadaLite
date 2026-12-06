@@ -1404,7 +1404,7 @@ def test_about_dialog_and_info_menu(bus, registry, tmp_path, monkeypatch):
     from hmi import about
 
     dialog = about.AboutDialog(tab="eula")
-    assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == ["Informazioni", "Sistema", "Licenza", "EULA"]
+    assert [dialog.tabs.tabText(i) for i in range(dialog.tabs.count())] == ["Informazioni", "Sistema", "Licenza", "EULA", "LGPL v3", "GPL v3"]
     assert dialog.tabs.currentIndex() == 3
     text = dialog.info_label.text()
     assert "Frederic Alfano" in text and "Evol Automation Italia" in text and "mailto:evolautomatio@libero.it" in text
@@ -1416,6 +1416,9 @@ def test_about_dialog_and_info_menu(bus, registry, tmp_path, monkeypatch):
         assert "Frederic Alfano" in text_ and "evolautomatio@libero.it" in text_ and "in preparazione" not in text_
     assert "Tutti i diritti riservati" in text
     assert "mancante" in about.legal_text("inesistente")
+    assert about.legal_text("lgpl-3.0").lstrip().startswith("GNU LESSER GENERAL PUBLIC LICENSE")
+    assert about.legal_text("gpl-3.0").lstrip().startswith("GNU GENERAL PUBLIC LICENSE")
+    assert about.AboutDialog(tab="gpl").tabs.currentIndex() == 5
     assert about.AboutDialog(tab="boh").tabs.currentIndex() == 0
     dialog.tabs.setCurrentIndex(1)
     dialog.tabs.currentWidget().findChild(QPushButton).click()
@@ -1427,10 +1430,10 @@ def test_about_dialog_and_info_menu(bus, registry, tmp_path, monkeypatch):
     menus = {a.text().replace("&", ""): a.menu() for a in window.menuBar().actions()}
     assert list(menus)[-1] == "Info"
     items = [a.text().replace("&", "") for a in menus["Info"].actions() if a.text()]
-    assert items == ["Informazioni su scada-lite…", "Sistema…", "Licenza…", "EULA…"]
+    assert items == ["Informazioni su scada-lite…", "Sistema…", "Licenza…", "EULA…", "Licenze GNU di terze parti (LGPL, GPL)…"]
     opened = []
     monkeypatch.setattr(about.AboutDialog, "exec", lambda self: opened.append(self.tabs.currentIndex()))
     for action in menus["Info"].actions():
         if action.text():
             action.trigger()
-    assert opened == [0, 1, 2, 3]
+    assert opened == [0, 1, 2, 3, 4]

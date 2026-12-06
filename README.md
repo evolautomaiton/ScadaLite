@@ -467,7 +467,9 @@ con un badge `!`; il tooltip ne spiega il motivo.
 - **Info, licenza ed EULA**: il menu *Info* dell'HMI (F1) mostra versione, autore, contatti,
   ambiente (versioni delle librerie, copiabili per l'assistenza), licenza ed EULA. I testi sono in
   `src/hmi/legal/licenza.txt` ed `eula.txt` (copiati anche nel pacchetto Windows come
-  `LICENZA.txt` ed `EULA.txt`); autore e contatti in `src/hmi/about.py`.
+  `LICENZA.txt` ed `EULA.txt`), con i testi completi di GNU LGPL v3 e GPL v3 delle librerie di
+  terze parti (`lgpl-3.0.txt`, `gpl-3.0.txt`, cartella `licenze` su Windows); autore e contatti in
+  `src/hmi/about.py`.
 - **Nuova politica di logging**: sottoclasse di `LogPolicy` più una voce in `POLICY_TYPES`.
 - **Nuova colonna nella tabella tag**: nessuna modifica al codice, si legge da `tag.extra`.
 - **Schema DB**: aggiungere una `Migration` in coda a `MIGRATIONS` e aggiornare `sql/bootstrap.sql`
@@ -490,7 +492,7 @@ con un badge `!`; il tooltip ne spiega il motivo.
 ## Test
 
 ```bash
-pytest                    # 236 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 237 test; l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
@@ -523,4 +525,5 @@ heartbeat, NMT, SYNC). Nessuno è ancora stato provato su hardware reale.
 Software proprietario, licenza d'uso commerciale. Copyright (c) 2026 Frederic Alfano. Tutti i
 diritti riservati. Termini: [Licenza](src/hmi/legal/licenza.txt) ed [EULA](src/hmi/legal/eula.txt).
 Le librerie di terze parti (tra cui Qt/PySide6, asyncua e python-can sotto LGPL) restano soggette
-alle rispettive licenze, elencate al punto 12 della Licenza.
+alle rispettive licenze, elencate al punto 12 della Licenza; i testi completi della GNU LGPL v3
+e della GNU GPL v3 sono in `src/hmi/legal/`.

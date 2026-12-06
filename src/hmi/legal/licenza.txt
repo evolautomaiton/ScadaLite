@@ -183,8 +183,11 @@ Contatti: Evol Automation Italia - evolautomatio@libero.it
      pacchetto nell'ambiente .venv), di modificarle per proprio uso e di effettuare il reverse
      engineering necessario per il debug di tali modifiche. Il codice sorgente delle versioni
      usate è disponibile ai siti indicati e, su richiesta scritta entro tre anni dalla consegna,
-     è fornito dal Titolare al solo costo del supporto. I testi della GNU LGPL e della GNU GPL
-     sono disponibili su https://www.gnu.org/licenses/.
+     è fornito dal Titolare al solo costo del supporto.
+12.3 Il testo completo della GNU Lesser General Public License versione 3 e della GNU General
+     Public License versione 3, che la LGPL richiama, è allegato al Software: schede "LGPL v3" e
+     "GPL v3" del menu Info dell'HMI, file lgpl-3.0.txt e gpl-3.0.txt (nel pacchetto per Windows
+     nella cartella "licenze"). Gli stessi testi sono pubblicati su https://www.gnu.org/licenses/.
 
 
 13. DISPOSIZIONI FINALI

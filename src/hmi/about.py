@@ -35,7 +35,7 @@ LICENSE_KIND = "Software proprietario, licenza d'uso commerciale"
 EMAIL = "evolautomatio@libero.it"
 
 LEGAL_DIR = Path(__file__).with_name("legal")
-TABS = ("info", "sistema", "licenza", "eula")
+TABS = ("info", "sistema", "licenza", "eula", "lgpl", "gpl")
 
 # librerie mostrate nella scheda Sistema (utile per l'assistenza)
 LIBRARIES = ("asyncua", "pycomm3", "pyserial", "python-can", "aiomysql", "PyMySQL", "pandas", "PyYAML", "loguru")
@@ -65,7 +65,7 @@ def system_info() -> list[tuple[str, str]]:
 def legal_text(name: str) -> str:
     path = LEGAL_DIR / f"{name}.txt"
     try:
-        return path.read_text(encoding="utf-8").strip()
+        return path.read_text(encoding="utf-8").lstrip("\n").rstrip()   # rientri dei titoli conservati
     except OSError:
         return f"Testo non disponibile ({path.name} mancante)."
 
@@ -82,6 +82,9 @@ class AboutDialog(QDialog):
         self.tabs.addTab(self._system_tab(), "Sistema")
         self.tabs.addTab(self._text_tab(legal_text("licenza")), "Licenza")
         self.tabs.addTab(self._text_tab(legal_text("eula")), "EULA")
+        # testi delle licenze GNU delle librerie di terze parti (Qt/PySide6, asyncua, python-can)
+        self.tabs.addTab(self._text_tab(legal_text("lgpl-3.0")), "LGPL v3")
+        self.tabs.addTab(self._text_tab(legal_text("gpl-3.0")), "GPL v3")
         self.tabs.setCurrentIndex(TABS.index(tab) if tab in TABS else 0)
         layout.addWidget(self.tabs)
 
@@ -101,7 +104,7 @@ class AboutDialog(QDialog):
             f"<p><b>Contatti</b><br>{escape(COMPANY)}<br>"
             f"<a href='mailto:{EMAIL}'>{escape(EMAIL)}</a></p>"
             f"<p style='color:#8a96a3'>{escape(COPYRIGHT)}<br>{escape(LICENSE_KIND)}: "
-            "vedere le schede Licenza ed EULA.</p>"
+            "vedere le schede Licenza ed EULA.<br>Librerie di terze parti: schede LGPL v3 e GPL v3.</p>"
         )
         self.info_label.setTextFormat(Qt.TextFormat.RichText)
         self.info_label.setOpenExternalLinks(True)

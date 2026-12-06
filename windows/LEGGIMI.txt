@@ -3,7 +3,8 @@ scada-lite per Windows
 
 Software proprietario. Copyright (c) 2026 Frederic Alfano. Tutti i diritti riservati.
 Installando o usando il programma si accettano la licenza (LICENZA.txt) e il contratto con
-l'utente finale (EULA.txt), visibili anche nell'HMI dal menu Info.
+l'utente finale (EULA.txt), visibili anche nell'HMI dal menu Info. Nella cartella "licenze" ci
+sono i testi completi delle licenze GNU LGPL e GPL delle librerie di terze parti.
 
 Requisiti: Windows 10 o 11 a 64 bit. Non servono diritti di amministratore.
 Python 3.12 e tutti i pacchetti sono inclusi: l'installazione funziona anche senza Internet.

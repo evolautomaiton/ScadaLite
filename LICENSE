@@ -10,6 +10,7 @@ e del Contratto di licenza con l'utente finale (EULA):
   src/hmi/legal/eula.txt
 
 (gli stessi testi sono visibili nell'HMI, menu Info). Le librerie di terze parti usate dal
-software restano soggette alle rispettive licenze (punto 12 della Licenza).
+software restano soggette alle rispettive licenze (punto 12 della Licenza); i testi completi
+della GNU LGPL v3 e della GNU GPL v3 sono in src/hmi/legal/lgpl-3.0.txt e gpl-3.0.txt.
 
 Contatti: Evol Automation Italia - evolautomatio@libero.it

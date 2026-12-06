@@ -601,6 +601,7 @@ class MainWindow(QMainWindow):
         info_menu.addSeparator()
         self._add_action(info_menu, "&Licenza…", QKeySequence(), lambda: self.show_about("licenza"))
         self._add_action(info_menu, "&EULA…", QKeySequence(), lambda: self.show_about("eula"))
+        self._add_action(info_menu, "Licenze &GNU di terze parti (LGPL, GPL)…", QKeySequence(), lambda: self.show_about("lgpl"))
         self._update_edit_actions()
 
     def show_about(self, tab: str = "info") -> None:

@@ -98,3 +98,18 @@ def test_legal_texts_are_complete():
         assert "[da completare]" not in text
         assert "Frederic Alfano" in text and "Evol Automation s.r.l.s." in text and "IT04117500712" in text
         assert "Foro di Foggia" in text and "via Manfredonia, 15 - 71121 Foggia" in text
+
+
+def test_gnu_license_texts_are_the_official_ones():
+    import hashlib
+
+    official = {  # impronte SHA-256 dei testi pubblicati dalla FSF (gnu.org/licenses/*.txt)
+        "gpl-3.0.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "lgpl-3.0.txt": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+    }
+    for name, digest in official.items():
+        assert hashlib.sha256((ROOT / "src/hmi/legal" / name).read_bytes()).hexdigest() == digest, name
+    licence = (ROOT / "src/hmi/legal/licenza.txt").read_text(encoding="utf-8")
+    assert "lgpl-3.0.txt e gpl-3.0.txt" in licence
+    build = (ROOT / "windows/build.sh").read_text()
+    assert '"$OUT/licenze/LGPL-3.0.txt"' in build and '"$OUT/licenze/GPL-3.0.txt"' in build
