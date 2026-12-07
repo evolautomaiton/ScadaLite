@@ -184,6 +184,19 @@ if ($Rimuovi) {
 
 if ($Root -match '[\[\]]') { Fail 'il percorso della cartella non deve contenere parentesi quadre' }
 
+# Pacchetto completo? Se manca qualcosa di solito è stato aperto dall'interno dello zip
+# (Esplora file ne estrae solo una parte in una cartella temporanea).
+$required = @('EULA.txt', 'LICENZA.txt', 'config', 'tools\scada.ps1')
+if (-not $Online) { $required += 'pacchetti' }
+$missing = @($required | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Root $_)) })
+if ($missing.Count -gt 0) {
+    $hint = 'Estrai tutto lo zip (tasto destro sul file .zip > Estrai tutto...) e lancia installa.bat dalla cartella estratta.'
+    if ($env:TEMP -and $Root.StartsWith($env:TEMP, [StringComparison]::OrdinalIgnoreCase)) {
+        $hint = "installa.bat è stato avviato dall'interno dello zip (cartella temporanea). $hint"
+    }
+    Fail "pacchetto incompleto in $Root, manca: $($missing -join ', '). $hint"
+}
+
 Confirm-Eula
 
 Step "Python $PythonVersion"

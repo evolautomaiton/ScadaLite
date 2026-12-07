@@ -12,7 +12,9 @@ Python 3.12 e tutti i pacchetti sono inclusi: l'installazione funziona anche sen
 
 INSTALLAZIONE
 
-1. Copia questa cartella dove vuoi tenere il programma, per esempio C:\SCADA
+1. Se hai ricevuto lo zip, estrailo prima (tasto destro sul file .zip > Estrai tutto...):
+   installa.bat non funziona se lo si apre dall'interno dello zip.
+   Copia la cartella estratta dove vuoi tenere il programma, per esempio C:\SCADA
    (evita le cartelle sincronizzate come OneDrive: i log cambiano di continuo).
 2. Doppio clic su installa.bat.
    - Si apre il contratto di licenza (EULA.txt) nel Blocco note: per proseguire bisogna
