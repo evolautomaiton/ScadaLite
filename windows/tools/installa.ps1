@@ -230,6 +230,16 @@ if ($Online) {
 }
 # il pacchetto scada-lite si reinstalla sempre: la versione resta 0.1.0 anche quando il codice cambia
 Invoke-Checked $Py $pipArgs
+# pacchetti facoltativi (adattatori CAN, pywin32, diagnostica): se uno non si installa si prosegue
+$optional = Join-Path $Packages 'facoltativi.txt'
+if (Test-Path -LiteralPath $optional) {
+    foreach ($req in @(Get-Content -LiteralPath $optional | Where-Object { $_.Trim() })) {
+        $req = $req.Trim()
+        $source = if ($Online) { @('--find-links', $Packages) } else { @('--no-index', '--find-links', $Packages) }
+        Invoke-Quiet $Py (@('-m', 'pip', 'install', '--quiet', '--disable-pip-version-check') + $source + @($req)) | Out-Null
+        if ($LASTEXITCODE -eq 0) { Info "facoltativo: $req" } else { Info "facoltativo non installato (si prosegue): $req" }
+    }
+}
 Step 'Verifica delle librerie'
 # OPC UA, Rockwell (pycomm3), Modbus RTU (pyserial), CAN/CANopen (python-can), MariaDB, HMI
 & $Py -m scada_core.verifica_installazione

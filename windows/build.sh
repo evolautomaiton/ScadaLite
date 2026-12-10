@@ -23,6 +23,15 @@ PYTHON_INSTALLER="3.12.10"   # ultima 3.12 con installer per Windows
 OUT="$ROOT/dist/scada-lite-windows"
 CONFIG_SRC="$ROOT/config"
 online=0 with_python=1 with_zip=1
+# pacchetti facoltativi inclusi nel pacchetto offline: interfacce CAN di python-can che non
+# richiedono altro (PCAN, Kvaser, IXXAT, Vector funzionano già con i driver del costruttore),
+# pywin32, strumenti per diagnosticare l'installazione e pip/setuptools/wheel aggiornati
+OPTIONAL_REQS=(
+    "python-can[pywin32,serial]"   # [pcan] no: "uptime" non ha wheel e pip ripiega su python-can 3.x
+    "pywin32" "windows-curses" "gs-usb" "cantact" "canalystii" "python-can-candle"
+    "pytest" "pytest-asyncio"
+    "pip" "setuptools" "wheel"
+)
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -97,6 +106,22 @@ if (( ! online )); then
         --only-binary=:all: --platform win_amd64 --python-version "$PYTHON_VERSION" --implementation cp \
         --constraint "$WHEEL_DIR/constraints.txt" \
         --dest "$OUT/pacchetti" "$WHEEL[hmi]"
+
+    echo "== pacchetti facoltativi (adattatori CAN, pywin32, diagnostica, pip)"
+    # uno per volta: se uno non ha il wheel per Windows si salta senza fermare il build.
+    # installa.ps1 installa quelli elencati in pacchetti/facoltativi.txt, senza Internet.
+    : >"$OUT/pacchetti/facoltativi.txt"
+    for req in "${OPTIONAL_REQS[@]}"; do
+        if "$PY" -m pip download --quiet --disable-pip-version-check \
+            --only-binary=:all: --platform win_amd64 --python-version "$PYTHON_VERSION" --implementation cp \
+            --constraint "$WHEEL_DIR/constraints.txt" --dest "$OUT/pacchetti" "$req" >/dev/null 2>&1; then
+            echo "$req" >>"$OUT/pacchetti/facoltativi.txt"
+            echo "   + $req"
+        else
+            echo "   - $req (nessun wheel per Windows: saltato)"
+        fi
+    done
+    sed -i 's/$/\r/' "$OUT/pacchetti/facoltativi.txt"
 fi
 
 if (( with_python )); then
