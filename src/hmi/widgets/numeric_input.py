@@ -1,7 +1,9 @@
 """Inserimento numerico con validazione di range e tipo.
 
 Si conferma con Invio (o con il pulsante ✓). Accetta sia `,` sia `.` come separatore decimale.
-props: min, max (default: range del tipo del tag), decimals (default 1), unit
+props: min, max (default: range del tipo del tag), decimals (default 1), unit,
+       font_size (16), bold (false), color (#e6e6e6), caption_size (11)
+Il campo occupa tutta l'altezza dell'oggetto: ridimensionandolo cresce anche l'area di inserimento.
 """
 
 from __future__ import annotations
@@ -9,15 +11,15 @@ from __future__ import annotations
 from typing import Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout
 
 from scada_core.errors import TagValueError
 from scada_core.models import TagValue, coerce_value, int_range
 
 from .base import ERROR_COLOR, MUTED_COLOR, HmiWidget, PropDef, format_number, register_widget
 
-_NORMAL_STYLE = "QLineEdit { background:#0f1418; color:#e6e6e6; border:1px solid #56606b; border-radius:3px; padding:2px 4px; }"
-_ERROR_STYLE = f"QLineEdit {{ background:#2a1414; color:#e6e6e6; border:2px solid {ERROR_COLOR}; border-radius:3px; padding:1px 3px; }}"
+_NORMAL_BOX = "background:#0f1418; border:1px solid #56606b; border-radius:3px; padding:2px 4px;"
+_ERROR_BOX = f"background:#2a1414; border:2px solid {ERROR_COLOR}; border-radius:3px; padding:1px 3px;"
 
 
 @register_widget
@@ -32,6 +34,10 @@ class NumericInputWidget(HmiWidget):
         PropDef("max", "Massimo", "float", None, help="vuoto = limite del tipo del tag"),
         PropDef("decimals", "Decimali", "int", 1, help="ignorato per i tag interi"),
         PropDef("unit", "Unità", "str", None, help="vuoto = colonna unit della tabella tag"),
+        PropDef("font_size", "Dimensione carattere", "int", 16, help="valore, unità e pulsante ✓ [px]"),
+        PropDef("bold", "Grassetto", "bool", False),
+        PropDef("color", "Colore valore", "color", "#e6e6e6"),
+        PropDef("caption_size", "Dimensione etichetta", "int", 11, help="0 = etichetta nascosta"),
     )
     error = ""  # ultimo messaggio di validazione (vuoto se valido)
 
@@ -39,23 +45,31 @@ class NumericInputWidget(HmiWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(2)
-        caption = QLabel(self.caption, self)
-        caption.setStyleSheet(f"color:{MUTED_COLOR}; font-size:11px;")
-        outer.addWidget(caption)
+        caption_size = int(self.prop("caption_size", 11))
+        if caption_size > 0:
+            caption = QLabel(self.caption, self)
+            caption.setStyleSheet(f"color:{MUTED_COLOR}; font-size:{caption_size}px;")
+            outer.addWidget(caption)
+        font_size = max(6, int(self.prop("font_size", 16)))
+        weight = "bold" if self.prop("bold", False) else "normal"
+        self._font_css = f"font-size:{font_size}px; font-weight:{weight};"
+        expanding = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         row = QHBoxLayout()
         row.setSpacing(4)
         self.editor = QLineEdit(self)
         self.editor.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.editor.setStyleSheet(_NORMAL_STYLE)
+        self.editor.setSizePolicy(expanding)
+        self._set_error("")
         lo, hi = self.limits
         self.editor.setPlaceholderText(f"{format_number(lo, self.decimals)} … {format_number(hi, self.decimals)}")
         self.editor.returnPressed.connect(self.submit)
         self.editor.textEdited.connect(lambda _: self._set_error(""))
         self.send_button = QPushButton("✓", self)
-        self.send_button.setFixedWidth(28)
+        self.send_button.setFixedWidth(max(28, font_size + 14))
+        self.send_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
         self.send_button.setStyleSheet(
-            "QPushButton { background:#3b4450; color:#ffffff; border:1px solid #56606b; border-radius:3px; }"
+            f"QPushButton {{ background:#3b4450; color:#ffffff; border:1px solid #56606b; border-radius:3px; {self._font_css} }}"
             "QPushButton:pressed { background:#1b4f72; }"
             "QPushButton:disabled { background:#2b3138; color:#6c757d; }"
         )
@@ -63,10 +77,10 @@ class NumericInputWidget(HmiWidget):
         row.addWidget(self.editor, 1)
         if self.unit:
             unit_label = QLabel(self.unit, self)
-            unit_label.setStyleSheet(f"color:{MUTED_COLOR};")
+            unit_label.setStyleSheet(f"color:{MUTED_COLOR}; {self._font_css}")
             row.addWidget(unit_label)
         row.addWidget(self.send_button)
-        outer.addLayout(row)
+        outer.addLayout(row, 1)
 
         if self.tag is None or not self.tag.writable:
             self.editor.setReadOnly(True)
@@ -114,7 +128,9 @@ class NumericInputWidget(HmiWidget):
         return True
 
     def _set_error(self, message: str) -> None:
-        self.editor.setStyleSheet(_ERROR_STYLE if message else _NORMAL_STYLE)
+        box = _ERROR_BOX if message else _NORMAL_BOX
+        color = self.prop("color", "#e6e6e6")
+        self.editor.setStyleSheet(f"QLineEdit {{ {box} color:{color}; {self._font_css} }}")
         self.editor.setToolTip(message)
         self.error = message
 

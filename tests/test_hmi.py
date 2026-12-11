@@ -15,7 +15,7 @@ pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from hmi.bridge import SourceBridge  # noqa: E402
 from hmi.main_window import MainWindow  # noqa: E402
@@ -156,6 +156,17 @@ def test_numeric_input_validation(bus, registry):
     assert not recipe.submit()  # Int: niente decimali
     recipe.editor.setText("12")
     assert recipe.submit() and writes[-1] == ("Recipe_Number", 12)
+
+
+def test_numeric_input_font(bus, registry):
+    widget = make(bus, registry, "numeric_input", "Speed_Setpoint", font_size=30, bold=True, color="#ff0000")
+    css = widget.editor.styleSheet()
+    assert "font-size:30px" in css and "font-weight:bold" in css and "#ff0000" in css
+    widget.editor.setText("abc")
+    widget.submit()  # lo stile di errore mantiene il carattere scelto
+    assert "font-size:30px" in widget.editor.styleSheet()
+    hidden = make(bus, registry, "numeric_input", "Speed_Setpoint", caption_size=0)
+    assert not [label for label in hidden.findChildren(QLabel) if label.text() == hidden.caption]
 
 
 def test_numeric_input_read_only_tag(bus, registry):
