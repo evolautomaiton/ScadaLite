@@ -71,7 +71,7 @@ hmi:
 # utenti a ruoli (visualizzatore / operatore), password + codice TOTP e registro delle azioni.
 # Utenti: python -m web_remote utenti aggiungi NOME --ruolo operatore
 remote:
-  enabled: false             # spento finché non lo si accende esplicitamente
+  enabled: true              # spento finché non lo si accende esplicitamente
   host: 0.0.0.0              # 127.0.0.1 = solo da questo computer (es. dietro un proxy inverso)
   port: 8443
   users_file: remote_users.yaml      # password in hash scrypt, file leggibile solo dal proprietario

@@ -5,7 +5,8 @@
     "width": 960,
     "height": 560,
     "background": "#1e2329",
-    "grid": 10
+    "grid": 10,
+    "scale": "fit"
   },
   "pages": [
     {
@@ -74,8 +75,8 @@
           "id": "in_setpoint",
           "type": "numeric_input",
           "tag": "Speed_Setpoint",
-          "x": 330,
-          "y": 340,
+          "x": 40,
+          "y": 330,
           "width": 220,
           "height": 56,
           "label": "Setpoint velocità",
@@ -89,7 +90,7 @@
           "id": "disp_speed",
           "type": "numeric_display",
           "tag": "Speed_Actual",
-          "x": 590,
+          "x": 270,
           "y": 330,
           "width": 220,
           "height": 56,
@@ -102,8 +103,8 @@
           "id": "bar_speed",
           "type": "bar_gauge",
           "tag": "Speed_Actual",
-          "x": 40,
-          "y": 430,
+          "x": 140,
+          "y": 630,
           "width": 810,
           "height": 50,
           "label": "Velocità",
@@ -218,6 +219,31 @@
           "label": "Ingresso",
           "props": {
             "orientation": "vertical"
+          }
+        },
+        {
+          "id": "button_3",
+          "type": "button",
+          "tag": "Motor_Start",
+          "x": 270,
+          "y": 230,
+          "width": 160,
+          "height": 50,
+          "label": "Manuale / Automatico",
+          "props": {
+            "mode": "toggle",
+            "on_color": "#27ae60"
+          }
+        },
+        {
+          "id": "gauge_1",
+          "type": "gauge",
+          "x": 660,
+          "y": 260,
+          "width": 220,
+          "height": 200,
+          "props": {
+            "style": "needle"
           }
         }
       ]
