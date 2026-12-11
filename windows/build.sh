@@ -121,6 +121,13 @@ if (( ! online )); then
             echo "   - $req (nessun wheel per Windows: saltato)"
         fi
     done
+
+    echo "== dipendenze solo per Windows (marcatori sys_platform == \"win32\" che pip salta su Linux)"
+    optional_args=()
+    while IFS= read -r req; do optional_args+=(--optional "$req"); done <"$OUT/pacchetti/facoltativi.txt"
+    "$PY" "$HERE/dipendenze_windows.py" "$OUT/pacchetti" --python-version "$PYTHON_VERSION" \
+        --constraint "$WHEEL_DIR/constraints.txt" --root "scada-lite[hmi]" "${optional_args[@]}" \
+        || { echo "pacchetto offline incompleto: l'installazione senza Internet fallirebbe" >&2; exit 1; }
     sed -i 's/$/\r/' "$OUT/pacchetti/facoltativi.txt"
 fi
 

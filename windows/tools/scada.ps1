@@ -59,6 +59,8 @@ function Import-EnvFile {
 # Processi Python di un componente. La riga di comando contiene il percorso assoluto della
 # configurazione, quindi non si confondono con altre installazioni. Il python.exe del .venv
 # avvia l'interprete di base come figlio: si trovano entrambi.
+# Chiamarla sempre come @(Get-ComponentProcesses ...): PowerShell "srotola" la lista restituita,
+# e con zero o un processo .Count su $null o sul singolo oggetto è un errore in StrictMode (PS 5.1).
 function Get-ComponentProcesses([string]$Name) {
     $pattern = '* -m ' + $Components[$Name].Module + ' -c ' + $Config + '*'
     @(Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" |
@@ -95,7 +97,7 @@ function Get-OpcUaEndpoints {  # @{Name; Url} per ogni connessione OPC UA
 
 function Start-Component([string]$Name, [string[]]$Extra) {
     $label = $Components[$Name].Label
-    $running = Get-ComponentProcesses $Name
+    $running = @(Get-ComponentProcesses $Name)
     if ($running.Count) {
         Info "$label già attivo (PID $(($running | ForEach-Object ProcessId) -join ', '))"
         return $true
@@ -117,11 +119,11 @@ function Start-Component([string]$Name, [string[]]$Extra) {
     [void][Diagnostics.Process]::Start($info)
     for ($i = 0; $i -lt 10; $i++) {
         Start-Sleep -Milliseconds 300
-        $running = Get-ComponentProcesses $Name
+        $running = @(Get-ComponentProcesses $Name)
         if ($running.Count) { break }
     }
     Start-Sleep -Milliseconds 700
-    $running = Get-ComponentProcesses $Name
+    $running = @(Get-ComponentProcesses $Name)
     if ($running.Count) {
         Info "$label avviato (PID $(($running | ForEach-Object ProcessId) -join ', ')) - log: logs\$Name.console.log"
         return $true
@@ -133,7 +135,7 @@ function Start-Component([string]$Name, [string[]]$Extra) {
 
 function Stop-Component([string]$Name) {
     $label = $Components[$Name].Label
-    $running = Get-ComponentProcesses $Name
+    $running = @(Get-ComponentProcesses $Name)
     if (-not $running.Count) { return $false }
     if ($Name -eq 'hmi') {
         # chiusura della finestra: se ci sono modifiche non salvate l'HMI lo chiede
@@ -147,10 +149,10 @@ function Stop-Component([string]$Name) {
         $timeout = 15
     }
     for ($i = 0; $i -lt $timeout * 4; $i++) {
-        if (-not (Get-ComponentProcesses $Name).Count) { break }
+        if (-not @(Get-ComponentProcesses $Name).Count) { break }
         Start-Sleep -Milliseconds 250
     }
-    $running = Get-ComponentProcesses $Name
+    $running = @(Get-ComponentProcesses $Name)
     if ($running.Count) {
         Warn "$label non risponde, terminazione forzata"
         $running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
@@ -192,7 +194,7 @@ function Invoke-Start([string[]]$Options) {
             Warn "OPC UA $($endpoint.Name) ($hostName`:$port) non raggiungibile: il daemon riproverà a collegarsi (--sim o --demo per il PLC simulato)"
         }
     }
-    $daemonRunning = (Get-ComponentProcesses 'daemon').Count -gt 0
+    $daemonRunning = @(Get-ComponentProcesses 'daemon').Count -gt 0
     if (-not $daemonRunning -and $daemonArgs -notcontains '--dry-run' -and $daemonArgs -notcontains '--no-logger') {
         $dbHost = if ($env:DB_HOST) { $env:DB_HOST } else { '127.0.0.1' }
         if (-not (Test-Port $dbHost 3306)) {
@@ -214,7 +216,7 @@ function Invoke-Stop {
 function Invoke-Status {
     Write-Host "scada-lite - $Root"
     foreach ($name in $Components.Keys) {
-        $running = Get-ComponentProcesses $name
+        $running = @(Get-ComponentProcesses $name)
         $label = $Components[$name].Label.PadRight(16)
         if ($running.Count) {
             Write-Host '  * ' -ForegroundColor Green -NoNewline

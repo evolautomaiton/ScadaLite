@@ -36,7 +36,12 @@ try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
 function Step([string]$Text) { Write-Host ''; Write-Host "== $Text" -ForegroundColor Cyan }
 function Info([string]$Text) { Write-Host "   $Text" }
-function Fail([string]$Text) { Write-Host "   ERRORE: $Text" -ForegroundColor Red; exit 1 }
+function Fail([string]$Text) {
+    Write-Host "   ERRORE: $Text" -ForegroundColor Red
+    if ($script:LogFile) { Write-Host "   Registro completo: $script:LogFile (da inviare all'assistenza)" }
+    exit 1
+}
+$script:LogFile = $null
 
 # Windows PowerShell 5.1 trasforma in errore ciò che un programma scrive su stderr quando è
 # reindirizzato (2>$null): con ErrorActionPreference = Stop si interromperebbe lo script.
@@ -46,9 +51,29 @@ function Invoke-Quiet([string]$Exe, [string[]]$Arguments) {
     try { & $Exe @Arguments 2>$null } catch { } finally { $ErrorActionPreference = $previous }
 }
 
+# Esegue un programma mostrando anche stderr; l'output passa da Out-Host perché in PowerShell 5.1
+# Start-Transcript registra solo ciò che passa da lì (pip scrive gli errori su stderr).
+function Invoke-Logged([string]$Exe, [string[]]$Arguments) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Exe @Arguments 2>&1 | ForEach-Object { "$_" } | Out-Host } finally { $ErrorActionPreference = $previous }
+    return $LASTEXITCODE
+}
+
 function Invoke-Checked([string]$Exe, [string[]]$Arguments) {
-    & $Exe @Arguments
-    if ($LASTEXITCODE -ne 0) { Fail "comando non riuscito ($LASTEXITCODE): $Exe $($Arguments -join ' ')" }
+    $code = Invoke-Logged $Exe $Arguments
+    if ($code -ne 0) { Fail "comando non riuscito ($code): $Exe $($Arguments -join ' ')" }
+}
+
+function Test-Internet {  # PyPI raggiungibile in HTTPS (anche attraverso il proxy di sistema)
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $request = [Net.WebRequest]::Create('https://pypi.org/simple/pip/')
+        $request.Method = 'HEAD'
+        $request.Timeout = 8000
+        $request.GetResponse().Close()
+        return $true
+    } catch { return $false }
 }
 
 # ---- Python ------------------------------------------------------------------------------
@@ -197,6 +222,11 @@ if ($missing.Count -gt 0) {
     Fail "pacchetto incompleto in $Root, manca: $($missing -join ', '). $hint"
 }
 
+New-Item -ItemType Directory -Force -Path (Join-Path $Root 'logs') | Out-Null
+$script:LogFile = Join-Path $Root 'logs\installazione.log'
+try { Start-Transcript -LiteralPath $script:LogFile -Append | Out-Null } catch { $script:LogFile = $null }
+Info "Windows $([Environment]::OSVersion.Version), PowerShell $($PSVersionTable.PSVersion), utente $env:USERNAME"
+
 Confirm-Eula
 
 Step "Python $PythonVersion"
@@ -226,7 +256,18 @@ if ($Online) {
     Invoke-Checked $Py @('-m', 'pip', 'install', '--disable-pip-version-check', '--upgrade', '--find-links', $Packages, $requirement)
 } else {
     Info 'dalla cartella pacchetti (senza Internet)...'
-    Invoke-Checked $Py @('-m', 'pip', 'install', '--disable-pip-version-check', '--no-index', '--find-links', $Packages, $requirement)
+    $code = Invoke-Logged $Py @('-m', 'pip', 'install', '--disable-pip-version-check', '--no-index', '--find-links', $Packages, $requirement)
+    if ($code -ne 0) {
+        # cartella pacchetti incompleta (o preparata per un'altra versione di Python):
+        # se c'è Internet si scarica solo ciò che manca, il resto viene comunque dalla cartella
+        Write-Host '   nella cartella pacchetti manca qualcosa (vedi sopra)' -ForegroundColor Yellow
+        if (-not (Test-Internet)) {
+            Fail "pacchetti mancanti e PyPI non raggiungibile. Serve un pacchetto offline completo (windows\build.sh aggiornato) oppure un PC con accesso a https://pypi.org"
+        }
+        Info 'Internet disponibile: scarico da PyPI solo i pacchetti mancanti...'
+        $Online = $true
+        Invoke-Checked $Py @('-m', 'pip', 'install', '--disable-pip-version-check', '--upgrade', '--find-links', $Packages, $requirement)
+    }
 }
 # il pacchetto scada-lite si reinstalla sempre: la versione resta 0.1.0 anche quando il codice cambia
 Invoke-Checked $Py $pipArgs
@@ -242,8 +283,8 @@ if (Test-Path -LiteralPath $optional) {
 }
 Step 'Verifica delle librerie'
 # OPC UA, Rockwell (pycomm3), Modbus RTU (pyserial), CAN/CANopen (python-can), MariaDB, HMI
-& $Py -m scada_core.verifica_installazione
-if ($LASTEXITCODE -ne 0) { Fail "$LASTEXITCODE librerie non si importano (vedi sopra): rilancia installa.bat, oppure installa.bat -Online" }
+$code = Invoke-Logged $Py @('-m', 'scada_core.verifica_installazione')
+if ($code -ne 0) { Fail "$code librerie non si importano (vedi sopra): rilancia installa.bat, oppure installa.bat -Online" }
 
 Step 'Cartelle e configurazione'
 New-Item -ItemType Directory -Force -Path (Join-Path $Root 'logs'), (Join-Path $Root 'run'), (Join-Path $Root 'pki') | Out-Null
@@ -259,8 +300,17 @@ Step 'Collegamenti'
 Install-Shortcuts
 if ($AvvioAutomatico) { Install-AutoStart }
 
+Step 'Prova dei comandi (scada status)'
+# esegue davvero scada.ps1: un errore dello script si vede qui e non al primo avvio
+try {
+    & (Join-Path $PSScriptRoot 'scada.ps1') status
+} catch {
+    Fail "scada.ps1 non funziona su questo PC: $($_.Exception.Message) (riga $($_.InvocationInfo.ScriptLineNumber))"
+}
+
 Write-Host ''
 Write-Host 'Installazione completata.' -ForegroundColor Green
 Write-Host '  - prova senza PLC:   menu Start > SCADA > "SCADA - Demo (PLC simulato)"'
 Write-Host '  - impianto reale:    compila config\ambiente.env e config\connections.yaml, poi icona SCADA'
 Write-Host '  - riga di comando:   scada.bat start | stop | status | logs'
+if ($script:LogFile) { Write-Host "  - registro:          $script:LogFile" }

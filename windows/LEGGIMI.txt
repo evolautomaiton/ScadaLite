@@ -22,6 +22,10 @@ INSTALLAZIONE
    - Se Python 3.12 non c'è, lo installa per l'utente corrente (qualche minuto).
    - Crea l'ambiente .venv, installa i pacchetti dalla cartella "pacchetti",
      crea l'icona SCADA sul desktop e il menu Start > SCADA.
+     Se nella cartella manca un pacchetto e il PC ha Internet, lo scarica da solo da PyPI.
+   - Alla fine prova i comandi con "scada status".
+   Tutto ciò che compare nella finestra è salvato in logs\installazione.log:
+   in caso di problemi è il file da inviare all'assistenza.
    Al primo avvio Windows può mostrare "Windows ha protetto il PC": Ulteriori informazioni > Esegui comunque.
 3. Prova senza PLC: menu Start > SCADA > "SCADA - Demo (PLC simulato)".
    Si apre l'HMI con due PLC simulati; i dati non vengono scritti nel database.
