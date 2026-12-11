@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import signal
 import socket
 import subprocess
@@ -59,7 +58,9 @@ def stop_file(config: ConfigFile) -> Path:
 
 
 def service_log(config: ConfigFile) -> Path:
-    return config.base_dir.resolve().parent / "logs" / "remote_service.log"
+    from scada_core.log_paths import log_dir
+
+    return log_dir(config) / "remote_service.log"
 
 
 def write_pid(config: ConfigFile, port: int) -> None:
@@ -205,29 +206,12 @@ def last_error(log: Path, lines: int = 8) -> str:
 
 
 # ---- plant.yaml -----------------------------------------------------------------------------------
-_REMOTE = re.compile(r"^remote:[ \t]*(#.*)?$", re.M)
-
-
 def set_enabled(path: Path, enabled: bool) -> None:
     """Imposta `remote.enabled` in plant.yaml modificando solo quella riga (commenti conservati).
     Se la sezione `remote` manca, la aggiunge in fondo."""
-    text = Path(path).read_text(encoding="utf-8")
-    value = "true" if enabled else "false"
-    match = _REMOTE.search(text)
-    if match is None:
-        text = text.rstrip("\n") + f"\n\nremote:\n  enabled: {value}\n"
-    else:
-        start_at = match.end()
-        end = re.search(r"^\S", text[start_at + 1:], re.M)
-        block_end = start_at + 1 + end.start() if end else len(text)
-        block = text[start_at:block_end]
-        line = re.compile(r"^([ \t]+enabled:[ \t]*)(\S+)", re.M)
-        if line.search(block):
-            block = line.sub(lambda m: m.group(1) + value, block, count=1)
-        else:
-            indent = re.search(r"^([ \t]+)\S", block, re.M)
-            block = f"\n{indent.group(1) if indent else '  '}enabled: {value}" + block
-        text = text[:start_at] + block + text[block_end:]
+    from scada_core.log_paths import set_section_value
+
+    text = set_section_value(Path(path).read_text(encoding="utf-8"), "remote", "enabled", bool(enabled))
     tmp = Path(path).with_suffix(".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)

@@ -44,7 +44,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from scada_core.config import ConfigFile
 from scada_core.errors import ConfigError
+from scada_core.log_paths import log_dir
+from scada_core.logging_setup import setup_logging
 from scada_core.registry import TagRegistry
 from scada_core.tag_config import TagConfiguration
 
@@ -52,11 +55,20 @@ from .alarms import AlarmManager, AlarmPanel
 
 from .editor import WIDGET_MIME, PageDialog, PropertiesDialog, WidgetPalette, new_widget_spec
 from .graphics import load_image, resolve_path
+from .log_viewer import LogSettingsDialog, LogViewerDialog
 from .macro_engine import MacroEngine, run_key
 from .params import params_key, substitute, substitute_text
 from .project import HmiProject, PageSpec, WidgetSpec
 from .tag_bus import TagBus
-from .widgets import WIDGET_TYPES, HmiWidget, MacroButtonWidget, PageButtonWidget, ShapeWidget, create_widget
+from .widgets import (
+    WIDGET_TYPES,
+    HmiWidget,
+    MacroButtonWidget,
+    PageButtonWidget,
+    ShapeWidget,
+    ViewerButtonWidget,
+    create_widget,
+)
 
 
 class PageCanvas(QWidget):
@@ -72,6 +84,7 @@ class PageCanvas(QWidget):
     selection_changed = Signal(object)
     navigate = Signal(str)                              # pulsante pagina premuto: id della pagina
     macro_requested = Signal(str, str)                  # pulsante macro premuto: id macro, origine
+    viewer_requested = Signal(str, str)                 # pulsante log / storico: scheda, tag
     new_page_requested = Signal()
 
     def __init__(
@@ -116,6 +129,8 @@ class PageCanvas(QWidget):
         if isinstance(widget, ShapeWidget):   # tocco: macro o pagina
             widget.run_requested.connect(self.macro_requested)
             widget.navigate_requested.connect(self.navigate)
+        if isinstance(widget, ViewerButtonWidget):
+            widget.viewer_requested.connect(self.viewer_requested)
         if isinstance(widget, MacroButtonWidget):
             widget.run_requested.connect(self.macro_requested)
             widget.set_macros({m.id: m for m in self.project.macros})
@@ -606,6 +621,7 @@ class MainWindow(QMainWindow):
         self.alarms_action.setText("&Allarmi")
         self.alarms_action.setShortcut(QKeySequence("F8"))
         view_menu.addAction(self.alarms_action)
+        self._add_action(view_menu, "&Log e storico…", QKeySequence("F9"), lambda: self.open_log_viewer("log"))
         view_menu.addSeparator()
         self.fullscreen_action = self._add_action(view_menu, "Schermo &intero", QKeySequence("F11"), self.set_fullscreen)
         self.fullscreen_action.setCheckable(True)
@@ -626,6 +642,10 @@ class MainWindow(QMainWindow):
         self.macros_action = self._add_action(edit_menu, "&Macro…", QKeySequence("Ctrl+M"), self.open_macro_editor)
         edit_menu.addSeparator()
         self.remote_action = self._add_action(edit_menu, "Gestione &remota…", QKeySequence(), self.open_remote_manager)
+
+        settings_menu = self.menuBar().addMenu("&Impostazioni")
+        self.log_settings_action = self._add_action(settings_menu, "Cartella e opzioni dei &log…", QKeySequence(),
+                                                    self.open_log_settings)
 
         page_menu = self.menuBar().addMenu("&Pagina")
         self.new_page_action = self._add_action(page_menu, "&Nuova pagina…", QKeySequence("Ctrl+T"), self.new_page)
@@ -741,6 +761,7 @@ class MainWindow(QMainWindow):
         canvas.page_changed.connect(lambda c=canvas: self._on_page_changed(c))
         canvas.navigate.connect(self.show_page)
         canvas.macro_requested.connect(self.macro_engine.run)
+        canvas.viewer_requested.connect(self.open_log_viewer)
         canvas.new_page_requested.connect(self.new_page)
         host = PageHost(canvas)
         index = len(self.canvases) if index is None else index
@@ -816,6 +837,7 @@ class MainWindow(QMainWindow):
             canvas = PageCanvas(page, self.project, self.bus, self.registry, params)
             popup = PopupWindow(canvas, self)
             canvas.navigate.connect(self.show_page)
+            canvas.viewer_requested.connect(self.open_log_viewer)
             canvas.macro_requested.connect(lambda macro_id, src, p=popup: self.macro_engine.run(macro_id, src, p.params, p))
             popup.closed.connect(self._popup_closed)
             self.popups[key] = popup
@@ -1030,6 +1052,8 @@ class MainWindow(QMainWindow):
             self.macros_action.setEnabled(self.edit_mode)
         if hasattr(self, "remote_action"):
             self.remote_action.setEnabled(self.edit_mode and self.tag_config is not None)
+        if hasattr(self, "log_settings_action"):
+            self.log_settings_action.setEnabled(self.edit_mode and self.tag_config is not None)
         if hasattr(self, "page_actions"):
             index = self.tabs.currentIndex()
             for action in self.page_actions:
@@ -1120,6 +1144,46 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Gestione remota", f"Gestione remota non disponibile: {exc}")
             return False
         dialog.exec()
+        return True
+
+    # ---- log e storico --------------------------------------------------------
+    @property
+    def config(self) -> ConfigFile | None:
+        return self.tag_config.config if self.tag_config is not None else None
+
+    def open_log_viewer(self, view: str = "log", tag: str = "") -> LogViewerDialog:
+        """Finestra «Log e storico» (non modale, una sola): dal menu o da un pulsante sulle pagine."""
+        dialog = getattr(self, "_log_viewer", None)
+        if dialog is None:
+            dialog = LogViewerDialog(self.config, self.bus.history, self.registry, self)
+            self._log_viewer = dialog
+        dialog.history_tab.registry = self.registry   # dopo una modifica della tabella tag
+        dialog.show_view(view, tag)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+        return dialog
+
+    def open_log_settings(self) -> bool:
+        """Cartella, livello, rotazione e conservazione dei log (plant.yaml). Solo in modalità modifica."""
+        config = self.config
+        if config is None or not self.edit_mode:
+            return False
+        dialog = LogSettingsDialog(config, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return False
+        setup_logging(config.section("logging"), base_dir=config.base_dir, component="hmi")
+        logger.info("Cartella dei log: {}", log_dir(config))
+        viewer = getattr(self, "_log_viewer", None)
+        if viewer is not None:   # la prossima apertura mostra la nuova cartella
+            viewer.close()
+            viewer.deleteLater()
+            self._log_viewer = None
+        QMessageBox.information(
+            self, "Impostazioni dei log",
+            f"Log salvati in {log_dir(config)}.\n\nL'HMI li scrive già lì. Daemon, logger e accesso remoto "
+            "useranno la nuova cartella dal prossimo avvio (scada restart).",
+        )
         return True
 
     # ---- tag e connessioni --------------------------------------------------

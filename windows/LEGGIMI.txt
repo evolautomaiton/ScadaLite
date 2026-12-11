@@ -66,7 +66,17 @@ Dalle icone del menu Start > SCADA, oppure da cmd in questa cartella:
   scada logs [daemon|hmi|sim]   log in tempo reale (Ctrl+C per uscire)
   scada remoto               finestra Gestione remota (utenti e servizio di accesso remoto)
 
-I log sono nella cartella logs.
+LOG E STORICO
+
+I log sono nella cartella logs, ma conviene spostarli su un disco diverso da quello di sistema
+(scritture continue, e un disco pieno non deve fermare Windows): nell'HMI in modalità modifica,
+menu Impostazioni > Cartella e opzioni dei log (es. D:\SCADA-log). Lì si scelgono anche il
+livello, la dimensione oltre cui si apre un nuovo file e per quanti giorni conservarli.
+L'HMI usa subito la nuova cartella; daemon, logger e accesso remoto dopo "scada restart".
+
+Consultazione: menu Visualizza > Log e storico (F9), oppure un "Pulsante log / storico" messo
+su una pagina. Scheda Log: file di log con filtro per livello e testo. Scheda Storico: valori
+registrati su MariaDB per tag e periodo, esportabili in CSV per Excel.
 
 ACCESSO REMOTO
 

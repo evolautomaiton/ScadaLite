@@ -1448,3 +1448,27 @@ def test_about_dialog_and_info_menu(bus, registry, tmp_path, monkeypatch):
         if action.text():
             action.trigger()
     assert opened == [0, 1, 2, 3, 4]
+
+
+def test_viewer_button_opens_log_and_history(bus, registry, tmp_path):
+    from hmi.history import MemoryHistory
+    from hmi.log_viewer import LogViewerDialog
+
+    bus.history = MemoryHistory({"Tank_Level": []})
+    project = HmiProject.load(CONFIG_DIR / "hmi_project.json")
+    project.pages[0].widgets.append(WidgetSpec(id="vb", type="viewer_button", x=0, y=0, width=120, height=40,
+                                               tag="Tank_Level", props={"view": "storico"}))
+    window = MainWindow(bus, registry, project)
+    button = next(w for w in window.canvases[0].widgets if w.spec.id == "vb")
+    assert button.button.text() == "Storico" and not button.config_problem()
+    button.set_edit_mode(True)
+    button.button.click()                       # in modifica il pulsante non apre nulla
+    assert getattr(window, "_log_viewer", None) is None
+    button.set_edit_mode(False)
+    button.button.click()
+    dialog = window._log_viewer
+    assert isinstance(dialog, LogViewerDialog) and dialog.isVisible()
+    assert dialog.tabs.currentIndex() == 1 and dialog.history_tab.selected_tags() == ["Tank_Level"]
+    assert window.open_log_viewer("log") is dialog and dialog.tabs.currentIndex() == 0
+    assert not window.open_log_settings()      # senza configurazione e fuori dalla modalità modifica
+    dialog.close()

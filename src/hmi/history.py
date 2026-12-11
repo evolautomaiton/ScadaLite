@@ -17,6 +17,8 @@ from loguru import logger
 from PySide6.QtCore import QObject, QThreadPool, Signal
 
 Point = tuple[float, float]  # (epoch UTC in secondi, valore)
+# record grezzo per la consultazione dello storico: (epoch UTC, tag, valore, testo, qualità)
+Record = tuple[float, str, "float | None", "str | None", str]
 
 PREVIOUS_SQL = (
     "SELECT UNIX_TIMESTAMP(timestamp_utc), `value` FROM tag_log"
@@ -35,6 +37,12 @@ BUCKET_SQL = (
 )
 
 
+RECORDS_SQL = (
+    "SELECT UNIX_TIMESTAMP(timestamp_utc), tag_name, `value`, value_text, quality FROM tag_log"
+    " WHERE timestamp_utc >= %s AND timestamp_utc < %s{tags} ORDER BY timestamp_utc DESC, id DESC LIMIT %s"
+)
+
+
 class HistoryError(Exception):
     pass
 
@@ -44,6 +52,11 @@ class HistoryProvider(ABC):
     def query(self, tag: str, start: datetime, end: datetime, max_points: int = 1000) -> list[Point]:
         """Campioni nell'intervallo [start, end) più l'ultimo precedente a `start` (da cui parte la
         linea). Bloccante: chiamato da un thread di lavoro. Solleva HistoryError."""
+
+    def records(self, tags: Iterable[str], start: datetime, end: datetime, limit: int = 5000) -> list[Record]:
+        """Record dell'intervallo [start, end), dal più recente, di tutte le qualità; `tags` vuoto =
+        tutti i tag. Bloccante. Solleva HistoryError."""
+        raise HistoryError("questo storico non permette la consultazione dei record")
 
 
 @dataclass
@@ -120,6 +133,24 @@ class MariaDBHistory(HistoryProvider):
             conn.close()
         return [(float(t), float(v)) for t, v in rows if t is not None and v is not None]
 
+    def records(self, tags: Iterable[str], start: datetime, end: datetime, limit: int = 5000) -> list[Record]:
+        names = list(tags)
+        where = f" AND tag_name IN ({', '.join(['%s'] * len(names))})" if names else ""
+        try:
+            conn = self._connect()
+        except Exception as exc:
+            raise HistoryError(f"MariaDB {self.settings.host}:{self.settings.port} non disponibile: {exc}") from exc
+        try:
+            with conn.cursor() as cur:
+                cur.execute(RECORDS_SQL.format(tags=where), (_naive_utc(start), _naive_utc(end), *names, int(limit)))
+                rows = cur.fetchall()
+        except Exception as exc:
+            raise HistoryError(f"lettura dello storico non riuscita: {exc}") from exc
+        finally:
+            conn.close()
+        return [(float(t), str(n), None if v is None else float(v), None if x is None else str(x), str(q))
+                for t, n, v, x, q in rows if t is not None]
+
 
 class MemoryHistory(HistoryProvider):
     """Storico in memoria (test e demo): {tag: [(epoch, valore), ...]} ordinati."""
@@ -134,6 +165,12 @@ class MemoryHistory(HistoryProvider):
         points = self.data.get(tag, [])
         before = [p for p in points if p[0] < t0][-1:]
         return before + [p for p in points if t0 <= p[0] < t1]
+
+    def records(self, tags: Iterable[str], start: datetime, end: datetime, limit: int = 5000) -> list[Record]:
+        names = set(tags) or set(self.data)
+        t0, t1 = start.timestamp(), end.timestamp()
+        rows = [(t, name, v, None, "GOOD") for name in names for t, v in self.data.get(name, []) if t0 <= t < t1]
+        return sorted(rows, key=lambda r: r[0], reverse=True)[:limit]
 
 
 class HistoryLoader(QObject):

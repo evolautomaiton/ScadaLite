@@ -14,6 +14,7 @@ from .page_button import PageButtonWidget
 from .shapes import EllipseShape, LineShape, PolygonShape, RectShape, ShapeWidget
 from .text import TextWidget
 from .trend import TrendWidget
+from .viewer_button import ViewerButtonWidget
 
 __all__ = [
     "WIDGET_TYPES",
@@ -37,6 +38,7 @@ __all__ = [
     "TextWidget",
     "TrendWidget",
     "UnknownWidget",
+    "ViewerButtonWidget",
     "create_widget",
     "register_widget",
 ]

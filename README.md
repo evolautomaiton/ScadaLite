@@ -103,7 +103,15 @@ A mano, senza lo script: `python3 -m venv .venv && .venv/bin/pip install -e ".[d
 
 Altre opzioni: `--sim`, `--dry-run`, `--no-logger`, `--no-hmi`, `--edit`, `-c FILE` (`./scada.sh` senza argomenti
 mostra l'aiuto). I componenti già attivi, anche se avviati a mano, non vengono duplicati; l'output
-di ciascuno è in `logs/<componente>.console.log`.
+di ciascuno è in `<cartella dei log>/<componente>.console.log`.
+
+**Log e storico.** La cartella dei log è quella di `logging.file` in `plant.yaml` (default `logs/`);
+si cambia dall'HMI in modalità modifica, menu *Impostazioni › Cartella e opzioni dei log*, con il
+controllo del disco (meglio uno diverso da quello di sistema). La seguono anche `scada.sh`/`scada.bat`
+(log della console), il registro e il log del servizio di accesso remoto. *Visualizza › Log e storico*
+(F9), o un *Pulsante log / storico* su una pagina, apre la consultazione dei file di log (filtro per
+livello e testo, aggiornamento automatico) e dei record di `tag_log` su MariaDB (per tag e periodo,
+esportazione CSV). `python -m scada_core.log_paths -c config/plant.yaml` stampa la cartella in uso.
 
 ## Installazione su Windows
 

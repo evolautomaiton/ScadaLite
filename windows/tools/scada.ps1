@@ -95,6 +95,19 @@ function Get-OpcUaEndpoints {  # @{Name; Url} per ogni connessione OPC UA
     }
 }
 
+# Cartella dei log configurata in plant.yaml (logging.file; menu Impostazioni dell'HMI): anche i
+# log della console vanno lì, così si possono tenere su un disco diverso da quello di sistema.
+function Resolve-LogDir {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $env:PYTHONUTF8 = '1'
+        $dir = & $Py -m scada_core.log_paths -c $Config 2>$null
+        if ($LASTEXITCODE -eq 0 -and $dir) { $script:LogDir = "$(@($dir)[-1])".Trim() }
+    } catch { } finally { $ErrorActionPreference = $previous }
+    New-Item -ItemType Directory -Force -Path $script:LogDir | Out-Null
+}
+
 function Start-Component([string]$Name, [string[]]$Extra) {
     $label = $Components[$Name].Label
     $running = @(Get-ComponentProcesses $Name)
@@ -125,10 +138,10 @@ function Start-Component([string]$Name, [string[]]$Extra) {
     Start-Sleep -Milliseconds 700
     $running = @(Get-ComponentProcesses $Name)
     if ($running.Count) {
-        Info "$label avviato (PID $(($running | ForEach-Object ProcessId) -join ', ')) - log: logs\$Name.console.log"
+        Info "$label avviato (PID $(($running | ForEach-Object ProcessId) -join ', ')) - log: $console"
         return $true
     }
-    Fail "$label non è partito. Ultime righe di logs\$Name.console.log:"
+    Fail "$label non è partito. Ultime righe di ${console}:"
     if (Test-Path $console) { Get-Content -LiteralPath $console -Tail 15 -Encoding UTF8 | ForEach-Object { Write-Host "      $_" } }
     return $false
 }
@@ -178,8 +191,9 @@ function Invoke-Start([string[]]$Options) {
     }
     if (-not (Test-Path $Py)) { Fail 'scada-lite non è installato: esegui installa.bat'; exit 1 }
     if (-not (Test-Path $Config)) { Fail "configurazione non trovata: $Config"; exit 1 }
-    New-Item -ItemType Directory -Force -Path $LogDir, $RunDir | Out-Null
+    New-Item -ItemType Directory -Force -Path $RunDir | Out-Null
     Import-EnvFile
+    Resolve-LogDir
 
     if ($sim -and -not (Start-Component 'sim' @())) { exit 1 }
     # attesa dei server OPC UA (il simulatore impiega qualche secondo ad aprire le porte)
@@ -249,15 +263,16 @@ function Invoke-Status {
 function Invoke-Logs([string[]]$Options) {
     $follow = if ($Options.Count) { $Options[0].ToLower() } else { 'daemon' }
     if (-not $Components.Contains($follow)) { Fail "componente sconosciuto: $follow (daemon | hmi | sim)"; exit 2 }
+    if (Test-Path $Py) { Resolve-LogDir }
     foreach ($name in $Components.Keys) {
         $file = Join-Path $LogDir "$name.console.log"
         if ($name -eq $follow -or -not (Test-Path $file)) { continue }
-        Write-Host "==> logs\$name.console.log <==" -ForegroundColor Cyan
+        Write-Host "==> $file <==" -ForegroundColor Cyan
         Get-Content -LiteralPath $file -Tail 10 -Encoding UTF8
     }
     $file = Join-Path $LogDir "$follow.console.log"
     if (-not (Test-Path $file)) { Fail "nessun log per $follow"; exit 1 }
-    Write-Host "==> logs\$follow.console.log (Ctrl+C per uscire) <==" -ForegroundColor Cyan
+    Write-Host "==> $file (Ctrl+C per uscire) <==" -ForegroundColor Cyan
     Get-Content -LiteralPath $file -Tail 30 -Wait -Encoding UTF8
 }
 

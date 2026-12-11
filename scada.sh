@@ -29,6 +29,16 @@ PY="$ROOT/.venv/bin/python"
 LOG_DIR="$ROOT/logs"
 CONFIG="config/plant.yaml"
 
+# cartella dei log configurata in plant.yaml (logging.file; menu Impostazioni dell'HMI):
+# anche i log della console vanno lì, così si possono tenere su un disco diverso da quello di sistema
+resolve_log_dir() {
+    local dir
+    if [[ -x "$PY" ]] && dir="$(PYTHONPATH="$ROOT/src" "$PY" -m scada_core.log_paths -c "$CONFIG" 2>/dev/null)" && [[ -n "$dir" ]]; then
+        LOG_DIR="$dir"
+    fi
+    mkdir -p "$LOG_DIR"
+}
+
 if [[ -t 1 ]]; then
     GREEN=$'\e[32m' RED=$'\e[31m' YELLOW=$'\e[33m' BOLD=$'\e[1m' RESET=$'\e[0m'
 else
@@ -111,9 +121,9 @@ start_component() {  # start_component nome argomenti...
     local pid=$!
     sleep 1
     if kill -0 "$pid" 2>/dev/null; then
-        info "${LABEL[$name]} avviato (PID $pid) — log: logs/$name.console.log"
+        info "${LABEL[$name]} avviato (PID $pid) — log: $log"
     else
-        fail "${LABEL[$name]} non è partito. Ultime righe di logs/$name.console.log:"
+        fail "${LABEL[$name]} non è partito. Ultime righe di $log:"
         tail -n 15 "$log" >&2
         return 1
     fi
@@ -137,7 +147,7 @@ cmd_start() {
     [[ -x "$PY" ]] || { fail "ambiente Python mancante: lanciare ./installa.sh"; exit 1; }
     [[ -f "$CONFIG" ]] || { fail "configurazione non trovata: $CONFIG"; exit 1; }
     load_env_file
-    mkdir -p "$LOG_DIR"
+    resolve_log_dir
 
     read -r host port < <(endpoint_host_port)
     if (( sim )); then
@@ -213,6 +223,7 @@ cmd_status() {
 
 cmd_logs() {
     local files=()
+    resolve_log_dir
     if [[ $# -gt 0 ]]; then
         [[ -n "${MODULE[$1]:-}" ]] || { fail "componente sconosciuto: $1 (daemon | hmi | sim)"; exit 2; }
         files=("$LOG_DIR/$1.console.log")

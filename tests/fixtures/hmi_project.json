@@ -666,6 +666,31 @@
           "props": {
             "page": "trend"
           }
+        },
+        {
+          "id": "btn_log",
+          "type": "viewer_button",
+          "x": 630,
+          "y": 560,
+          "width": 140,
+          "height": 40,
+          "label": "Log",
+          "props": {
+            "view": "log"
+          }
+        },
+        {
+          "id": "btn_storico",
+          "type": "viewer_button",
+          "tag": "Tank_Level",
+          "x": 780,
+          "y": 560,
+          "width": 140,
+          "height": 40,
+          "label": "Storico livello",
+          "props": {
+            "view": "storico"
+          }
         }
       ]
     }
