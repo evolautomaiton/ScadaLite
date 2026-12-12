@@ -111,9 +111,14 @@ Di solito non serve configurare nulla. Il PLC simulato ascolta solo su questo PC
 
 AGGIORNAMENTO
 
-Ferma SCADA (scada stop), copia sopra questa cartella la nuova versione senza
-sovrascrivere la cartella config, poi rilancia installa.bat.
-Prima conviene salvare una copia della cartella config.
+Usa il pacchetto di solo aggiornamento (scada-lite-windows-aggiornamento.zip): non contiene
+la cartella config, quindi progetto HMI, tag, connessioni, impostazioni, utenti remoti e
+ricette restano come sono. Istruzioni dettagliate nel suo AGGIORNAMENTO.txt; in breve:
+ferma SCADA (scada stop), salva una copia della cartella config, copia il contenuto del
+pacchetto sopra questa cartella ("Sostituisci i file"), poi rilancia installa.bat.
+
+Con il pacchetto completo invece NON sovrascrivere la cartella config: contiene il progetto
+d'esempio e prenderebbe il posto del tuo.
 
 
 DISINSTALLAZIONE

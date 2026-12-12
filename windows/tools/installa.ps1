@@ -211,6 +211,9 @@ if ($Root -match '[\[\]]') { Fail 'il percorso della cartella non deve contenere
 
 # Pacchetto completo? Se manca qualcosa di solito è stato aperto dall'interno dello zip
 # (Esplora file ne estrae solo una parte in una cartella temporanea).
+if ((Test-Path -LiteralPath (Join-Path $Root 'AGGIORNAMENTO.txt')) -and -not (Test-Path -LiteralPath (Join-Path $Root 'config'))) {
+    Fail "questo è un pacchetto di solo aggiornamento (senza config). Copia il contenuto di questa cartella dentro la cartella dove SCADA è installato, scegli ""Sostituisci i file"" e lancia installa.bat da lì. Per una prima installazione serve il pacchetto completo. Istruzioni in AGGIORNAMENTO.txt"
+}
 $required = @('EULA.txt', 'LICENZA.txt', 'config', 'tools\scada.ps1')
 if (-not $Online) { $required += 'pacchetti' }
 $missing = @($required | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Root $_)) })

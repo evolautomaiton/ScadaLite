@@ -117,7 +117,15 @@ esportazione CSV). `python -m scada_core.log_paths -c config/plant.yaml` stampa 
 
 ```bash
 windows/build.sh            # crea dist/scada-lite-windows/ e dist/scada-lite-windows.zip
+                            # e il pacchetto di solo aggiornamento dist/scada-lite-windows-aggiornamento(.zip)
 ```
+
+**Aggiornare un impianto già installato**: si usa `scada-lite-windows-aggiornamento.zip`, uguale al
+pacchetto completo ma senza `config\` (progetto, tag, connessioni, impostazioni, utenti remoti,
+ricette) e senza l'installer di Python. Si ferma SCADA, si salva una copia di `config\`, si copia
+il contenuto sopra la cartella dell'installazione ("Sostituisci i file") e si rilancia
+`installa.bat`; istruzioni in `AGGIORNAMENTO.txt` dentro il pacchetto. Lanciato da solo, fuori da
+un'installazione, `installa.bat` lo riconosce e lo dice. `--no-update` salta questo pacchetto.
 
 La cartella contiene l'installer di Python 3.12, scada-lite e tutte le dipendenze per Windows
 64 bit, comprese quelle dei driver (pycomm3, pyserial, python-can): l'installazione funziona senza

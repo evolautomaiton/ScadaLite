@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Prepara la cartella di installazione per Windows (eseguire su Linux, dalla radice o da qui):
 #
-#   windows/build.sh [--online] [--no-python] [--no-zip] [--config CARTELLA] [DESTINAZIONE]
+#   windows/build.sh [--online] [--no-python] [--no-zip] [--no-update] [--config CARTELLA] [DESTINAZIONE]
 #
 #   DESTINAZIONE   default: dist/scada-lite-windows (viene ricreata)
 #   --online       senza i pacchetti per Windows: installa.bat li scaricherà da Internet
 #   --no-python    senza l'installer di Python 3.12 (sul PC deve esserci già)
 #   --no-zip       non crea lo .zip accanto alla cartella
 #   --config DIR   configurazione da includere (default: config, cioè quella attuale)
+#   --no-update    non crea il pacchetto di solo aggiornamento
 #
+# Oltre al pacchetto completo crea DESTINAZIONE-aggiornamento (e il suo .zip): lo stesso senza
+# config\ e senza l'installer di Python, da copiare sopra un'installazione esistente senza
+# toccarne progetto, impostazioni e ricette (istruzioni in AGGIORNAMENTO.txt).
 # Contenuto: installa.bat, scada.bat, disinstalla.bat, LEGGIMI.txt, MANUALE_ACCESSO_REMOTO.txt, LICENZA.txt, EULA.txt,
 # licenze\, tools\, config\ (senza credenziali, utenti remoti e certificati), sql\,
 # pacchetti\ (scada-lite + dipendenze per Windows 64 bit, Python 3.12), python\ (installer).
@@ -22,7 +26,7 @@ PYTHON_VERSION="3.12"
 PYTHON_INSTALLER="3.12.10"   # ultima 3.12 con installer per Windows
 OUT="$ROOT/dist/scada-lite-windows"
 CONFIG_SRC="$ROOT/config"
-online=0 with_python=1 with_zip=1
+online=0 with_python=1 with_zip=1 with_update=1
 # pacchetti facoltativi inclusi nel pacchetto offline: interfacce CAN di python-can che non
 # richiedono altro (PCAN, Kvaser, IXXAT, Vector funzionano già con i driver del costruttore),
 # pywin32, strumenti per diagnosticare l'installazione e pip/setuptools/wheel aggiornati
@@ -38,8 +42,9 @@ while [[ $# -gt 0 ]]; do
         --online) online=1 ;;
         --no-python) with_python=0 ;;
         --no-zip) with_zip=0 ;;
+        --no-update) with_update=0 ;;
         --config) CONFIG_SRC="$(cd "$2" && pwd)"; shift ;;
-        -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "opzione sconosciuta: $1" >&2; exit 2 ;;
         *) OUT="$(realpath -m "$1")" ;;
     esac
@@ -47,7 +52,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -x "$PY" ]] || { echo "manca .venv: python -m venv .venv && .venv/bin/pip install -e '.[dev]'" >&2; exit 1; }
-case "$OUT" in "$ROOT"|"$ROOT/config"*|"$ROOT/src"*|/) echo "destinazione non valida: $OUT" >&2; exit 2 ;; esac
+case "$OUT" in "$ROOT"|"$ROOT-aggiornamento"|"$ROOT/config"*|"$ROOT/src"*|/) echo "destinazione non valida: $OUT" >&2; exit 2 ;; esac
 
 echo "== cartella $OUT"
 rm -rf "$OUT"
@@ -150,13 +155,32 @@ fi
     echo "Python $PYTHON_VERSION, pacchetti: $( ((online)) && echo 'da Internet' || echo 'inclusi')"
 } | sed 's/$/\r/' >"$OUT/VERSIONE.txt"
 
+UPD="$OUT-aggiornamento"
+if (( with_update )); then
+    echo "== pacchetto di solo aggiornamento (senza config e senza installer di Python)"
+    rm -rf "$UPD"
+    cp -a "$OUT" "$UPD"
+    rm -rf "$UPD/config" "$UPD/python"
+    to_windows "$HERE/AGGIORNAMENTO.txt" "$UPD/AGGIORNAMENTO.txt" bom
+    sed -i '1s/\r$/ (solo aggiornamento)\r/' "$UPD/VERSIONE.txt"
+fi
+
 if (( with_zip )); then
     echo "== archivio"
-    rm -f "$OUT.zip"
-    (cd "$(dirname "$OUT")" && "$PY" -m zipfile -c "$(basename "$OUT").zip" "$(basename "$OUT")")
+    dirs=("$OUT")
+    (( with_update )) && dirs+=("$UPD")
+    for dir in "${dirs[@]}"; do
+        rm -f "$dir.zip"
+        (cd "$(dirname "$dir")" && "$PY" -m zipfile -c "$(basename "$dir").zip" "$(basename "$dir")")
+    done
 fi
 
 echo
 echo "Pronto: $OUT ($(du -sh "$OUT" | cut -f1))"
 (( with_zip )) && echo "        $OUT.zip ($(du -sh "$OUT.zip" | cut -f1))"
-echo "Sul PC Windows: copiare la cartella (o estrarre lo zip) e fare doppio clic su installa.bat"
+echo "  prima installazione: copiare la cartella (o estrarre lo zip) e fare doppio clic su installa.bat"
+if (( with_update )); then
+    echo "Aggiornamento: $UPD ($(du -sh "$UPD" | cut -f1))"
+    (( with_zip )) && echo "        $UPD.zip ($(du -sh "$UPD.zip" | cut -f1))"
+    echo "  impianto già installato: fermare SCADA, copiare sopra l'installazione, rilanciare installa.bat"
+fi

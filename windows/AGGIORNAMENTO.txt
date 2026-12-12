@@ -1,0 +1,18 @@
+SCADA-LITE - PACCHETTO DI AGGIORNAMENTO
+
+Questo pacchetto aggiorna un'installazione esistente: NON contiene la cartella config
+(progetto HMI, tabella tag, connessioni, impostazioni, utenti remoti, ricette) e nemmeno
+l'installer di Python. Sovrascrivendo l'installazione la configurazione resta com'è.
+
+COME AGGIORNARE
+
+1. Ferma SCADA: menu Start > SCADA > "SCADA - Arresta" (oppure scada.bat stop).
+2. Per sicurezza fai una copia della cartella config dell'installazione
+   (es. config_backup_<data>).
+3. Estrai tutto lo zip (tasto destro > Estrai tutto...).
+4. Copia il CONTENUTO della cartella estratta dentro la cartella dove SCADA è installato
+   (quella che contiene config, .venv, installa.bat) e scegli "Sostituisci i file".
+5. Nella cartella dell'installazione fai doppio clic su installa.bat.
+6. Avvia SCADA e controlla che il progetto si apra come prima.
+
+Per una prima installazione serve invece il pacchetto completo (scada-lite-windows.zip).
