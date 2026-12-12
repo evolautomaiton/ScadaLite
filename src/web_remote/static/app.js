@@ -811,12 +811,15 @@
       const meta = state.tags[s.tag] || {};
       if (caption(s)) el("div", "w-caption", box).textContent = caption(s) + (unitOf(s) ? ` [${unitOf(s)}]` : "");
       const row = el("div", "w-input-row", box);
+      const updown = Boolean(prop(s, "updown", false));
+      const down = updown ? el("button", "w-step", row) : null;
       const input = el("input", "", row);
       input.inputMode = "decimal";
       input.autocomplete = "off";
       const ok = el("button", "", row);
       ok.type = "submit";
       ok.textContent = "✓";
+      const up = updown ? el("button", "w-step", row) : null;
       const lo = num(prop(s, "min", null)) ?? meta.min ?? null, hi = num(prop(s, "max", null)) ?? meta.max ?? null;
       const decimals = prop(s, "decimals", meta.integer ? 0 : 2);
       let editing = false;
@@ -829,9 +832,38 @@
         if ((lo !== null && n < lo) || (hi !== null && n > hi)) { toast(`Valore fuori range [${fmt(lo, decimals)}, ${fmt(hi, decimals)}]`, true); return; }
         if (await command(view, "set", { value: n })) { editing = false; input.blur(); }
       });
+      const step = Math.abs(num(prop(s, "step", 1)) || 1);
+      for (const [button, dir] of [[down, -1], [up, 1]]) {
+        if (!button) continue;
+        button.type = "button";
+        button.textContent = dir > 0 ? "▲" : "▼";
+        let timer = null, busy = false;
+        const once = async () => {        // valore attuale ± passo, entro i limiti; lo controlla anche il server
+          if (busy) return;
+          const v = tagValue(s.tag);
+          const base = v && v[1] ? num(v[0]) : null;
+          let n = base === null ? Math.max(lo ?? 0, Math.min(hi ?? 0, 0)) : Math.round((base + dir * step) * 1e9) / 1e9;
+          if (lo !== null) n = Math.max(lo, n);
+          if (hi !== null) n = Math.min(hi, n);
+          if (base !== null && n === base) return;
+          busy = true;
+          try { await command(view, "set", { value: n }); } finally { busy = false; }
+        };
+        const stop = () => { clearTimeout(timer); timer = null; };
+        button.addEventListener("pointerdown", (e) => {   // tenuto premuto: si ripete
+          if (button.disabled || e.button !== 0) return;
+          button.setPointerCapture(e.pointerId);
+          once();
+          const repeat = (delay) => { timer = setTimeout(() => { once(); repeat(200); }, delay); };
+          repeat(500);
+        });
+        for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) button.addEventListener(name, stop);
+        button.addEventListener("contextmenu", (e) => e.preventDefault());
+      }
       view.draw = () => {
         const writable = canWrite() && meta.writable;
         input.disabled = ok.disabled = !writable;
+        if (up) up.disabled = down.disabled = !writable;
         input.title = !canWrite() ? "Il tuo utente può solo visualizzare" : lo !== null && hi !== null ? `da ${fmt(lo, decimals)} a ${fmt(hi, decimals)}` : "";
         if (!editing) {
           const v = tagValue(s.tag);

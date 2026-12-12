@@ -66,7 +66,8 @@ schermo intero.
 - **Pallino del collegamento** (accanto al nome utente):
   - verde: collegato;
   - rosso: collegamento interrotto; la pagina si ricollega da sola.
-- **Comandi (solo operatori):** pulsanti, valori numerici (scrivi il valore e premi ✓) e macro.
+- **Comandi (solo operatori):** pulsanti, valori numerici (scrivi il valore e premi ✓,
+  oppure usa ▼ ▲ se l'oggetto li ha: tenuti premuti si ripetono) e macro.
 - **Ricette (solo operatori):** *Salva …* chiede il nome (si può sceglierne uno esistente per
   sovrascriverlo, con conferma); *Carica …* elenca i salvataggi, mostra in arancione i valori
   diversi da quelli attuali e, dopo la conferma, li scrive nei tag.

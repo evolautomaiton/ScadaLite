@@ -176,6 +176,83 @@ def test_numeric_input_read_only_tag(bus, registry):
     assert not widget.submit()
 
 
+def test_numeric_input_keypad(bus, registry, monkeypatch):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication, QDialog
+
+    from hmi.keypad import NumericKeypad
+
+    writes = bus._writer.writes
+    widget = make(bus, registry, "numeric_input", "Speed_Setpoint", min=0, max=3000, decimals=1)
+    assert widget.keypad and widget.editor.isReadOnly() and widget.send_button.isHidden()
+    pad = widget.make_keypad()
+    assert pad.buttons[","].isEnabled() and not pad.buttons["±"].isEnabled()     # min 0: niente segno meno
+    for key in "1", "2", ",", ",", "5", "⌫", "7":
+        pad.press(key)
+    assert pad.text == "12,7"
+    pad.press("C")
+    for key in "4", "0", "0", "0":
+        pad.press(key)
+    assert not pad.confirm() and "range" in pad.error_label.text()               # 4000 > 3000: resta aperto
+    pad.press("⌫")
+    assert pad.confirm()
+
+    def fake_exec(self):
+        for key in "0", "0", "2", "5", "0", ",", "5":
+            self.press(key)
+        return QDialog.DialogCode.Accepted
+    monkeypatch.setattr(NumericKeypad, "exec", fake_exec)
+    release = QMouseEvent(QEvent.Type.MouseButtonRelease, QPointF(5, 5), QPointF(5, 5), Qt.MouseButton.LeftButton,
+                          Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(widget.editor, release)                               # tocco sul valore
+    assert writes[-1] == ("Speed_Setpoint", 250.5)
+    monkeypatch.setattr(NumericKeypad, "exec", lambda self: QDialog.DialogCode.Rejected)
+    count = len(writes)
+    assert not widget.open_keypad() and len(writes) == count                      # Annulla: niente scritture
+
+    typed = make(bus, registry, "numeric_input", "Speed_Setpoint", keypad=False)
+    assert not typed.editor.isReadOnly() and not typed.send_button.isHidden()
+
+
+def test_numeric_input_up_down(bus, registry):
+    writes = bus._writer.writes
+    widget = make(bus, registry, "numeric_input", "Speed_Setpoint", min=0, max=100, updown=True, step=2.5)
+    assert widget.up_button is not None and widget.down_button is not None and widget.up_button.autoRepeat()
+    assert widget.step_by(+1) and writes[-1] == ("Speed_Setpoint", 0.0)          # senza valore: si parte da 0
+    bus.publish(TagValue("Speed_Setpoint", 99.0, Quality.GOOD))
+    process_until(lambda: bus.last_value("Speed_Setpoint") is not None)
+    widget.up_button.click()
+    assert writes[-1] == ("Speed_Setpoint", 100.0)                               # limitato al massimo
+    bus.publish(TagValue("Speed_Setpoint", 100.0, Quality.GOOD))
+    process_until(lambda: bus.last_value("Speed_Setpoint").value == 100.0)
+    count = len(writes)
+    assert not widget.step_by(+1) and len(writes) == count                        # già al limite
+    widget.down_button.click()
+    assert writes[-1] == ("Speed_Setpoint", 97.5)
+    recipe = make(bus, registry, "numeric_input", "Recipe_Number", min=1, max=20, updown=True)
+    bus.publish(TagValue("Recipe_Number", 5, Quality.GOOD))
+    process_until(lambda: bus.last_value("Recipe_Number") is not None)
+    assert recipe.step_by(-1) and writes[-1] == ("Recipe_Number", 4)
+    assert make(bus, registry, "numeric_input", "Speed_Setpoint").up_button is None
+
+
+def test_numeric_input_text_has_no_group_separator(bus, registry):
+    from PySide6.QtCore import QLocale
+
+    from hmi.widgets.numeric_input import edit_text
+
+    previous = QLocale()
+    QLocale.setDefault(QLocale("it_IT"))
+    try:
+        assert edit_text(1500.0, 0) == "1500" and edit_text(1234.5, 1) == "1234,5"
+        widget = make(bus, registry, "numeric_input", "Speed_Setpoint", min=0, max=3000, decimals=0)
+        widget.on_value(TagValue("Speed_Setpoint", 1500.0, Quality.GOOD))
+        assert widget.editor.text() == "1500" and widget.parse(widget.editor.text()) == 1500.0
+    finally:
+        QLocale.setDefault(previous)
+
+
 def test_bar_gauge(bus, registry):
     bar = make(bus, registry, "bar_gauge", "Tank_Level", min=0, max=200)
     publish(bus, "Tank_Level", 50.0)

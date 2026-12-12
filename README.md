@@ -406,6 +406,14 @@ modifica le scritture sono bloccate.
   (nessun comando senza sapere se è permesso). In modifica gli oggetti sono sempre visibili e
   riportano la condizione in basso. Nel JSON: `hide_tag`, `hide_when`, `disable_tag`, `disable_when`.
 
+**Inserimento numerico.** Con *Tastierino a schermo* (attivo di default, pensato per i pannelli
+touch) toccando il valore si apre un tastierino con tasti grandi: cifre, virgola, ±, ⌫, C, OK e
+Annulla; mostra il range ammesso e non chiude finché il valore non è valido (funziona anche con la
+tastiera fisica). Disattivandolo si scrive direttamente nel campo e si conferma con Invio o ✓.
+Con *Pulsanti ▲▼* ai bordi del campo compaiono ▼ e ▲: ogni tocco scrive subito il valore attuale
+± *Passo ▲▼*, entro minimo e massimo; tenendoli premuti si ripetono. I ▲▼ ci sono anche
+nell'accesso remoto (lì per scrivere si usa la tastiera del telefono o del PC).
+
 Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico e barra:
 
 | Oggetto | Uso |
@@ -638,7 +646,7 @@ sull'HMI locale.
 ## Test
 
 ```bash
-pytest                    # 302 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 305 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
