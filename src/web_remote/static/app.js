@@ -627,6 +627,245 @@
     show();
   }
 
+  // ---- log e storico ------------------------------------------------------------------------------
+  const LOG_LEVEL_RE = /\|\s*(TRACE|DEBUG|INFO|SUCCESS|WARNING|ERROR|CRITICAL)\s*\|/;
+  const HISTORY_RANGES = [["Ultima ora", 1], ["Ultime 8 ore", 8], ["Ultime 24 ore", 24], ["Ultimi 7 giorni", 168],
+    ["Ultimi 30 giorni", 720], ["Intervallo personalizzato", 0]];
+  function sizeText(n) {
+    for (const unit of ["B", "kB", "MB", "GB"]) {
+      if (n < 1024 || unit === "GB") return unit === "B" ? `${n} B` : `${n.toFixed(1)} ${unit}`;
+      n /= 1024;
+    }
+    return "";
+  }
+  function stamp(epoch, ms) {
+    const d = new Date(epoch * 1000), p = (n, w) => String(n).padStart(w || 2, "0");
+    return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+      + (ms ? "." + p(d.getMilliseconds(), 3) : "");
+  }
+  function localInput(date) {   // valore per <input type="datetime-local">
+    const p = (n) => String(n).padStart(2, "0");
+    return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}T${p(date.getHours())}:${p(date.getMinutes())}`;
+  }
+  function recordValue(r) {
+    if (r[3] !== null && r[3] !== undefined) return String(r[3]);
+    if (r[2] === null || r[2] === undefined) return "";
+    return String(r[2]).replace(".", ",");
+  }
+  function labeled(parent, text, node) {
+    const label = el("label", "viewer-field", parent);
+    el("span", "", label).textContent = text;
+    label.appendChild(node);
+    return node;
+  }
+  function option(select, value, text) {
+    const o = el("option", "", select);
+    o.value = value;
+    o.textContent = text;
+    return o;
+  }
+
+  function openViewer(tab, tag) {
+    const old = document.querySelector(".viewer");
+    if (old) old.remove();
+    const root = el("div", "viewer", document.body);
+    const head = el("div", "viewer-head", root);
+    el("strong", "", head).textContent = "Log e storico";
+    const tabs = el("div", "viewer-tabs", head);
+    el("span", "bar-spacer", head);
+    const close = el("button", "x", head);
+    close.type = "button";
+    close.textContent = "×";
+    close.setAttribute("aria-label", "Chiudi");
+    const bodies = {}, buttons = {};
+    const cleanups = [];
+    const select = (name) => {
+      for (const key of Object.keys(bodies)) {
+        bodies[key].classList.toggle("hidden", key !== name);
+        buttons[key].classList.toggle("active", key === name);
+      }
+      if (name === "log" && bodies.log.start) bodies.log.start();
+    };
+    for (const [key, text] of [["log", "Log"], ["storico", "Storico"]]) {
+      const b = el("button", "viewer-tab", tabs);
+      b.type = "button";
+      b.textContent = text;
+      b.addEventListener("click", () => select(key));
+      buttons[key] = b;
+      bodies[key] = el("div", "viewer-body hidden", root);
+    }
+    const shut = () => { for (const fn of cleanups) fn(); root.remove(); document.removeEventListener("keydown", onKey); };
+    const onKey = (e) => { if (e.key === "Escape") shut(); };
+    document.addEventListener("keydown", onKey);
+    close.addEventListener("click", shut);
+    buildLogTab(bodies.log, cleanups);
+    buildHistoryTab(bodies.storico, tag);
+    select(tab);
+  }
+
+  function buildLogTab(body, cleanups) {
+    if (!canWrite()) {
+      el("p", "viewer-status", body).textContent = "I file di log sono riservati agli operatori.";
+      return;
+    }
+    const bar = el("div", "viewer-bar", body);
+    const file = labeled(bar, "File", el("select", ""));
+    const level = labeled(bar, "Livello minimo", el("select", ""));
+    for (const [v, t] of [["", "Tutti"], ["DEBUG", "DEBUG"], ["INFO", "INFO"], ["WARNING", "WARNING"], ["ERROR", "ERROR"]]) option(level, v, t);
+    const text = labeled(bar, "Contiene", el("input", ""));
+    text.placeholder = "testo da cercare";
+    const reload = el("button", "", bar);
+    reload.type = "button";
+    reload.textContent = "Aggiorna";
+    const autoLabel = el("label", "viewer-check", bar);
+    const auto = el("input", "", autoLabel);
+    auto.type = "checkbox";
+    el("span", "", autoLabel).textContent = "Aggiornamento automatico";
+    const out = el("pre", "viewer-log", body);
+    const status = el("p", "viewer-status", body);
+    let timer = null, started = false, seq = 0;
+
+    async function loadFiles() {
+      const { status: code, data } = await api("/api/logs");
+      if (code !== 200) { status.textContent = data.error || "Elenco dei log non disponibile"; return; }
+      const current = file.value;
+      file.textContent = "";
+      for (const f of data.files) option(file, f.name, `${f.name}  (${sizeText(f.size)})`);
+      if (!data.files.length) status.textContent = data.error || "Nessun file di log nella cartella.";
+      if (current && data.files.some((f) => f.name === current)) file.value = current;
+    }
+    async function loadLog(poll) {
+      if (!file.value) return;
+      const mine = ++seq;
+      const q = new URLSearchParams({ f: file.value, level: level.value, text: text.value.trim() });
+      if (poll) q.set("poll", "1");
+      const { status: code, data } = await api("/api/log?" + q.toString());
+      if (mine !== seq || !document.body.contains(out)) return;
+      if (code !== 200) { status.textContent = data.error || "File non leggibile"; return; }
+      const atBottom = out.scrollTop + out.clientHeight >= out.scrollHeight - 30;
+      out.textContent = "";
+      let cls = "";
+      const frag = document.createDocumentFragment();
+      for (const line of data.lines) {
+        const m = LOG_LEVEL_RE.exec(line);
+        if (m) cls = m[1] === "ERROR" || m[1] === "CRITICAL" ? "error" : m[1] === "WARNING" ? "warning" : m[1] === "DEBUG" || m[1] === "TRACE" ? "debug" : "";
+        const row = el("div", cls, frag);
+        row.textContent = line || " ";
+      }
+      out.appendChild(frag);
+      if (!poll || atBottom) out.scrollTop = out.scrollHeight;
+      status.textContent = `${data.lines.length} righe` + (data.truncated ? " (solo l'ultima parte del file)" : "") + ` · ${sizeText(data.size)}`;
+    }
+    let debounce = null;
+    text.addEventListener("input", () => { clearTimeout(debounce); debounce = setTimeout(() => loadLog(false), 400); });
+    level.addEventListener("change", () => loadLog(false));
+    file.addEventListener("change", () => loadLog(false));
+    reload.addEventListener("click", async () => { await loadFiles(); loadLog(false); });
+    auto.addEventListener("change", () => {
+      clearInterval(timer);
+      timer = auto.checked ? setInterval(() => loadLog(true), 5000) : null;
+    });
+    cleanups.push(() => { clearInterval(timer); clearTimeout(debounce); });
+    body.start = async () => {
+      if (started) return;
+      started = true;
+      await loadFiles();
+      loadLog(false);
+    };
+  }
+
+  function buildHistoryTab(body, tag) {
+    const bar = el("div", "viewer-bar", body);
+    const tagSelect = labeled(bar, "Tag", el("select", ""));
+    option(tagSelect, "", "Tutti i tag");
+    for (const [name, description] of state.project.tag_list || []) option(tagSelect, name, description ? `${name} — ${description}` : name);
+    if (tag) tagSelect.value = tag;
+    const range = labeled(bar, "Periodo", el("select", ""));
+    for (const [text, hours] of HISTORY_RANGES) option(range, String(hours), text);
+    range.value = "24";
+    const start = labeled(bar, "Dal", el("input", ""));
+    const end = labeled(bar, "al", el("input", ""));
+    start.type = end.type = "datetime-local";
+    const now = new Date();
+    start.value = localInput(new Date(now.getTime() - 86400000));
+    end.value = localInput(now);
+    const limit = labeled(bar, "Massimo", el("select", ""));
+    for (const n of [500, 2000, 5000, 20000]) option(limit, String(n), `${n} record`);
+    limit.value = "2000";
+    const search = el("button", "", bar);
+    search.type = "button";
+    search.textContent = "Cerca";
+    const exportButton = el("button", "secondary", bar);
+    exportButton.type = "button";
+    exportButton.textContent = "Esporta CSV";
+    exportButton.disabled = true;
+    const wrap = el("div", "viewer-table", body);
+    const table = el("table", "", wrap);
+    const headRow = el("tr", "", el("thead", "", table));
+    for (const t of ["Data e ora", "Tag", "Valore", "Unità", "Qualità"]) el("th", "", headRow).textContent = t;
+    const tbody = el("tbody", "", table);
+    const status = el("p", "viewer-status", body);
+    const units = {};
+    for (const [name, , unit] of state.project.tag_list || []) units[name] = unit;
+    let records = [];
+    const custom = () => {
+      const on = range.value === "0";
+      start.parentNode.classList.toggle("hidden", !on);
+      end.parentNode.classList.toggle("hidden", !on);
+    };
+    range.addEventListener("change", custom);
+    custom();
+
+    async function run() {
+      const q = new URLSearchParams({ tag: tagSelect.value, limit: limit.value });
+      if (range.value === "0") {
+        const a = new Date(start.value).getTime() / 1000, b = new Date(end.value).getTime() / 1000;
+        if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) { status.textContent = "Intervallo non valido: la fine deve essere dopo l'inizio."; return; }
+        q.set("start", String(a));
+        q.set("end", String(b));
+      } else {
+        q.set("hours", range.value);
+      }
+      search.disabled = true;
+      status.textContent = "Ricerca nello storico…";
+      try {
+        const { status: code, data } = await api("/api/records?" + q.toString());
+        if (code !== 200 || data.error) { status.textContent = "Errore: " + (data.error || `risposta ${code}`); return; }
+        records = data.records;
+        tbody.textContent = "";
+        const frag = document.createDocumentFragment();
+        for (const r of records) {
+          const row = el("tr", "", frag);
+          el("td", "", row).textContent = stamp(r[0]);
+          el("td", "", row).textContent = r[1];
+          el("td", "num", row).textContent = recordValue(r);
+          el("td", "", row).textContent = units[r[1]] || "";
+          const q2 = el("td", r[4] !== "GOOD" ? "bad" : "", row);
+          q2.textContent = r[4];
+        }
+        tbody.appendChild(frag);
+        exportButton.disabled = !records.length;
+        status.textContent = `${records.length} record, dal più recente` + (records.length >= data.limit ? " (raggiunto il massimo: restringi il periodo o aumenta il limite)" : "");
+      } finally {
+        search.disabled = false;
+      }
+    }
+    search.addEventListener("click", run);
+    exportButton.addEventListener("click", () => {     // CSV per Excel in italiano: ; e virgola decimale
+      const lines = ["data_ora;tag;valore;unita;qualita"];
+      const cell = (v) => /[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+      for (const r of records) lines.push([stamp(r[0], true), r[1], recordValue(r), units[r[1]] || "", r[4]].map((v) => cell(String(v))).join(";"));
+      const blob = new Blob(["\ufeff" + lines.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" });
+      const a = el("a", "", document.body);
+      const d = new Date(), p = (n) => String(n).padStart(2, "0");
+      a.href = URL.createObjectURL(blob);
+      a.download = `storico_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.csv`;
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    });
+    if (tag) run();
+  }
+
   function canvasFor(view) {
     const canvas = el("canvas", "", view.node);
     view.resize = () => {
@@ -773,6 +1012,16 @@
         b.title = !canWrite() ? "Il tuo utente può solo visualizzare" : !recipe ? "Ricetta inesistente" : "";
         b.style.background = b.disabled ? "" : prop(s, "color", "#3b4450");
       };
+    },
+
+    viewer_button(view) {
+      const s = view.spec, b = el("button", "w-button", view.node);
+      b.type = "button";
+      const tab = prop(s, "view", "log") === "storico" ? "storico" : "log";
+      b.textContent = s.label || (tab === "storico" ? "Storico" : "Log");
+      if (prop(s, "font_size")) b.style.fontSize = prop(s, "font_size") + "pt";
+      b.addEventListener("click", () => openViewer(tab, s.tag || ""));
+      view.draw = () => { b.style.background = prop(s, "color", "#3b4450"); };
     },
 
     page_button(view) {

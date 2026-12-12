@@ -19,12 +19,53 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from .config import ConfigFile
 
 DEFAULT_FILE = "../logs/{component}.log"
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+TAIL_BYTES = 2 * 1024 * 1024     # di un file di log si mostrano gli ultimi 2 MB
+LEVEL_ORDER = {"TRACE": 0, "DEBUG": 1, "INFO": 2, "SUCCESS": 2, "WARNING": 3, "ERROR": 4, "CRITICAL": 5}
+_LEVEL_RE = re.compile(r"\|\s*(TRACE|DEBUG|INFO|SUCCESS|WARNING|ERROR|CRITICAL)\s*\|")
+
+
+# ---- file di log ------------------------------------------------------------------------------
+def list_log_files(directory: Path) -> list[Path]:
+    """File di log della cartella (anche quelli ruotati), dal più recente."""
+    try:
+        files = [p for p in directory.iterdir() if p.is_file() and ".log" in p.name and not p.name.startswith(".")]
+    except OSError:
+        return []
+    return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def read_tail(path: Path, max_bytes: int = TAIL_BYTES) -> tuple[str, bool]:
+    """Ultimi `max_bytes` del file; True se il file è stato troncato."""
+    with path.open("rb") as handle:
+        handle.seek(0, os.SEEK_END)
+        size = handle.tell()
+        handle.seek(max(0, size - max_bytes))
+        data = handle.read()
+    truncated = size > max_bytes
+    if truncated:   # dalla prima riga completa
+        data = data[data.find(b"\n") + 1:]
+    return data.decode("utf-8", errors="replace"), truncated
+
+
+def filter_lines(lines: Iterable[str], min_level: str = "", text: str = "") -> list[str]:
+    """Righe con livello almeno `min_level` e che contengono `text` (senza maiuscole).
+    Le righe senza livello (traceback, continuazioni) seguono quella che le precede."""
+    threshold = LEVEL_ORDER.get(min_level.upper(), 0) if min_level else 0
+    needle = text.lower()
+    result, current = [], 0
+    for line in lines:
+        match = _LEVEL_RE.search(line)
+        if match:
+            current = LEVEL_ORDER[match.group(1)]
+        if current >= threshold and (not needle or needle in line.lower()):
+            result.append(line)
+    return result
 
 
 # ---- lettura ------------------------------------------------------------------------------

@@ -56,7 +56,16 @@ def service(qapp, registry, tmp_path, monkeypatch):
     generate_self_signed(cert, key, ["127.0.0.1"])
     audit = AuditLog(tmp_path / "audit.log")
     bus = TagBus(Recorder())
-    server = RemoteServer(remote, users, audit, server_context(cert, key), QtInvoker())
+    from hmi.history import MemoryHistory
+
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "daemon.log").write_text("2026-12-12 10:00:00 | INFO     | avvio\n"
+                                      "2026-12-12 10:00:01 | ERROR    | MariaDB non raggiunto\n", encoding="utf-8")
+    (tmp_path / "segreto.log").write_text("fuori dalla cartella dei log\n", encoding="utf-8")
+    now = time.time()
+    history = MemoryHistory({"Speed_Setpoint": [(now - 7200, 1000.0), (now - 60, 1500.5)], "Tank_Level": [(now - 30, 42.0)]})
+    server = RemoteServer(remote, users, audit, server_context(cert, key), QtInvoker(), history, logs)
     backend = Backend(bus, registry, popup_project().save(tmp_path / "p.json"), audit, broadcast=server.broadcast)
     server.start(backend)
     yield {"server": server, "base": f"https://127.0.0.1:{remote.port}", "users": users, "bus": bus,
@@ -215,3 +224,36 @@ def test_disabling_a_user_closes_open_sessions(service, monkeypatch):
                     return "chiuso"
 
     assert run_client(scenario) in ("utente disattivato", "chiuso")
+
+
+def test_log_and_history_views(service):
+    base, secrets = service["base"], service["secrets"]
+
+    async def scenario():
+        async with client_session() as http:
+            assert (await http.get(f"{base}/api/logs")).status == 401
+            assert (await login(http, base, "vera", secrets["vera"]))[0] == 200
+            assert (await http.get(f"{base}/api/logs")).status == 403              # log: solo operatori
+            assert (await http.get(f"{base}/api/log", params={"f": "daemon.log"})).status == 403
+            records = await (await http.get(f"{base}/api/records", params={"tag": "Speed_Setpoint", "hours": "1"})).json()
+            assert [r[1:3] for r in records["records"]] == [["Speed_Setpoint", 1500.5]]      # storico: tutti i ruoli
+            everything = await (await http.get(f"{base}/api/records", params={"hours": "24"})).json()
+            assert len(everything["records"]) == 3 and everything["records"][0][1] == "Tank_Level"   # dal più recente
+            assert (await (await http.get(f"{base}/api/records", params={"tag": "Nessuno"})).json())["error"]
+            assert (await http.get(f"{base}/api/records", params={"hours": "abc"})).status == 400
+            bad = await (await http.get(f"{base}/api/records", params={"start": "200", "end": "100"})).json()
+            assert "fine" in bad["error"]
+        async with client_session() as http:
+            assert (await login(http, base, "mario", secrets["mario"]))[0] == 200
+            files = (await (await http.get(f"{base}/api/logs")).json())["files"]
+            assert [f["name"] for f in files] == ["daemon.log"] and "/" not in json.dumps(files)
+            log = await (await http.get(f"{base}/api/log", params={"f": "daemon.log", "level": "ERROR"})).json()
+            assert log["lines"] == ["2026-12-12 10:00:01 | ERROR    | MariaDB non raggiunto"]
+            for name in ("../segreto.log", "segreto.log", "/etc/passwd"):                  # solo i file elencati
+                assert (await http.get(f"{base}/api/log", params={"f": name})).status == 404
+        return True
+
+    assert run_client(scenario)
+    events = [json.loads(line) for line in service["audit"].read_text().splitlines()]
+    assert any(e["event"] == "log_view" and e["file"] == "daemon.log" for e in events)
+    assert any(e["event"] == "history_query" and e["user"] == "vera" for e in events)

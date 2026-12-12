@@ -109,6 +109,8 @@ def project_payload(project: HmiProject, registry: TagRegistry) -> dict[str, Any
         "pages": pages,
         "macros": {m.id: {"name": m.name, "confirm": m.confirm} for m in project.macros},
         "recipes": {r.id: {"name": r.name, "tags": list(r.tags)} for r in project.recipes},
+        # tutti i tag (per lo storico del «Pulsante log / storico»): nome, descrizione, unità
+        "tag_list": [[t.name, t.description, str(t.extra.get("unit", "") or "")] for t in registry],
         "tags": tags,
     }
 

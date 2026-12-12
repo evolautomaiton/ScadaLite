@@ -71,6 +71,10 @@ schermo intero.
 - **Ricette (solo operatori):** *Salva …* chiede il nome (si può sceglierne uno esistente per
   sovrascriverlo, con conferma); *Carica …* elenca i salvataggi, mostra in arancione i valori
   diversi da quelli attuali e, dopo la conferma, li scrive nei tag.
+- **Log e storico:** il pulsante apre una pagina con due schede. *Storico* (tutti gli utenti):
+  scegli tag e periodo, premi *Cerca*; *Esporta CSV* scarica i record per Excel. *Log* (solo
+  operatori): scegli il file, il livello minimo e un testo da cercare; con *Aggiornamento
+  automatico* le nuove righe compaiono ogni 5 secondi. Chiudi con × o con Esc.
   - Se un comando chiede conferma, compare una finestra «Conferma / Annulla».
   - Ogni comando viene registrato con il tuo nome.
 - **Finestre pop-up:** si spostano trascinando la barra del titolo e si chiudono con **×**.

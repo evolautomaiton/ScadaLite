@@ -95,3 +95,27 @@ input, select { font:inherit; color:var(--text); background:#141a1f; border:1px 
 .recipe-table tr.readonly td { color:var(--muted); }
 .recipe-table tr.diff td { color:#e67e22; font-weight:bold; }
 .recipe-note { margin:0; color:var(--muted); font-size:12px; }
+
+/* log e storico */
+.viewer { position:fixed; inset:0; z-index:70; background:var(--bg); display:flex; flex-direction:column; }
+.viewer-head { display:flex; align-items:center; gap:12px; padding:6px 10px; background:var(--panel); border-bottom:1px solid var(--border); }
+.viewer-tabs { display:flex; gap:4px; }
+.viewer-tab { background:#3b4450; padding:4px 14px; }
+.viewer-tab.active { background:var(--accent); }
+.viewer-body { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; padding:10px; }
+.viewer-bar { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; }
+.viewer-field { display:flex; flex-direction:column; gap:2px; color:var(--muted); font-size:12px; }
+.viewer-field select, .viewer-field input { font-size:14px; max-width:min(420px, 90vw); }
+.viewer-check { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:13px; padding-bottom:6px; }
+.viewer-log { flex:1; min-height:0; overflow:auto; margin:0; padding:8px; background:#0f1418; border:1px solid var(--border); border-radius:4px; font:12px/1.35 monospace; white-space:pre-wrap; word-break:break-all; }
+.viewer-log .error { color:#ff6b6b; }
+.viewer-log .warning { color:#f0ad4e; }
+.viewer-log .debug { color:var(--muted); }
+.viewer-table { flex:1; min-height:0; overflow:auto; border:1px solid var(--border); border-radius:4px; }
+.viewer-table table { width:100%; border-collapse:collapse; font-size:13px; }
+.viewer-table th { position:sticky; top:0; background:var(--panel); text-align:left; padding:5px 8px; }
+.viewer-table td { padding:3px 8px; border-bottom:1px solid #2b3138; white-space:nowrap; }
+.viewer-table td.num { text-align:right; font-family:monospace; }
+.viewer-table th:nth-child(3) { text-align:right; }
+.viewer-table td.bad { color:#e67e22; }
+.viewer-status { margin:0; color:var(--muted); font-size:12px; }

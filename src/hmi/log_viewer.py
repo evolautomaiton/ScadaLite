@@ -46,55 +46,27 @@ from PySide6.QtWidgets import (
 )
 
 from scada_core.config import ConfigFile
-from scada_core.log_paths import LEVELS, LogSettings, check_writable, disk_info, log_dir, write_settings
+from scada_core.log_paths import (  # noqa: F401 - riesportate per compatibilità
+    LEVEL_ORDER,
+    LEVELS,
+    TAIL_BYTES,
+    LogSettings,
+    _LEVEL_RE,
+    check_writable,
+    disk_info,
+    filter_lines,
+    list_log_files,
+    log_dir,
+    read_tail,
+    write_settings,
+)
 from scada_core.registry import TagRegistry
 
 from .history import HistoryProvider, Record
 
-TAIL_BYTES = 2 * 1024 * 1024     # di un file di log si mostrano gli ultimi 2 MB
-LEVEL_ORDER = {"TRACE": 0, "DEBUG": 1, "INFO": 2, "SUCCESS": 2, "WARNING": 3, "ERROR": 4, "CRITICAL": 5}
-_LEVEL_RE = re.compile(r"\|\s*(TRACE|DEBUG|INFO|SUCCESS|WARNING|ERROR|CRITICAL)\s*\|")
 TABS = ("log", "storico")
 RANGES = (("Ultima ora", 1), ("Ultime 8 ore", 8), ("Ultime 24 ore", 24), ("Ultimi 7 giorni", 24 * 7),
           ("Ultimi 30 giorni", 24 * 30), ("Intervallo personalizzato", 0))
-
-
-# ---- file di log ------------------------------------------------------------------------------
-def list_log_files(directory: Path) -> list[Path]:
-    """File di log della cartella (anche quelli ruotati), dal più recente."""
-    try:
-        files = [p for p in directory.iterdir() if p.is_file() and ".log" in p.name and not p.name.startswith(".")]
-    except OSError:
-        return []
-    return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
-
-
-def read_tail(path: Path, max_bytes: int = TAIL_BYTES) -> tuple[str, bool]:
-    """Ultimi `max_bytes` del file; True se il file è stato troncato."""
-    with path.open("rb") as handle:
-        handle.seek(0, os.SEEK_END)
-        size = handle.tell()
-        handle.seek(max(0, size - max_bytes))
-        data = handle.read()
-    truncated = size > max_bytes
-    if truncated:   # dalla prima riga completa
-        data = data[data.find(b"\n") + 1:]
-    return data.decode("utf-8", errors="replace"), truncated
-
-
-def filter_lines(lines: Iterable[str], min_level: str = "", text: str = "") -> list[str]:
-    """Righe con livello almeno `min_level` e che contengono `text` (senza maiuscole).
-    Le righe senza livello (traceback, continuazioni) seguono quella che le precede."""
-    threshold = LEVEL_ORDER.get(min_level.upper(), 0) if min_level else 0
-    needle = text.lower()
-    result, current = [], 0
-    for line in lines:
-        match = _LEVEL_RE.search(line)
-        if match:
-            current = LEVEL_ORDER[match.group(1)]
-        if current >= threshold and (not needle or needle in line.lower()):
-            result.append(line)
-    return result
 
 
 def _size_text(size: int) -> str:

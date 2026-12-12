@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import signal
 import threading
 import time
@@ -43,6 +44,9 @@ from .security import AuditLog, LoginThrottle, RemoteUser, Session, SessionStore
 
 COOKIE = "__Host-scada_session"
 STATIC = Path(__file__).parent / "static"
+REMOTE_LOG_BYTES = 1024 * 1024      # di un file di log si leggono al massimo gli ultimi 1 MB…
+REMOTE_LOG_LINES = 3000             # …e se ne inviano al massimo tante righe
+REMOTE_RECORDS_MAX = 20000
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; "
        "font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
@@ -125,8 +129,10 @@ class ClientConn:
 
 class RemoteServer:
     def __init__(self, remote: RemoteConfig, users: UserStore, audit: AuditLog, ssl_context: Any,
-                 invoker: QtInvoker, history: Any = None) -> None:
+                 invoker: QtInvoker, history: Any = None, log_dir: Path | None = None) -> None:
+        """`log_dir`: cartella dei log consultabile dal «Pulsante log / storico» (solo operatori)."""
         self.remote = remote
+        self.log_dir = Path(log_dir) if log_dir is not None else None
         self.users = users
         self.audit = audit
         self.ssl_context = ssl_context
@@ -217,6 +223,9 @@ class RemoteServer:
         app.router.add_get("/api/session", self.session_info)
         app.router.add_get("/api/file", self.project_file)
         app.router.add_get("/api/history", self.history)
+        app.router.add_get("/api/logs", self.log_files)
+        app.router.add_get("/api/log", self.log_file)
+        app.router.add_get("/api/records", self.records)
         app.router.add_get("/ws", self.websocket)
         return app
 
@@ -391,6 +400,97 @@ class RemoteServer:
                 recent[name] = [[t, v] for t, v in stored if t < first] + recent[name]
         return web.json_response({"history": recent})
 
+    # ---- log e storico (Pulsante log / storico) ----
+    def _require_operator(self, request: web.Request) -> Session:
+        session = self._require(request)[1]
+        if not session.can_write:
+            raise web.HTTPForbidden(text="i file di log sono riservati agli operatori")
+        return session
+
+    async def log_files(self, request: web.Request) -> web.StreamResponse:
+        """Elenco dei file di log (solo nomi: niente percorsi del server)."""
+        from scada_core.log_paths import list_log_files
+
+        self._require_operator(request)
+        if self.log_dir is None:
+            return web.json_response({"files": [], "error": "cartella dei log non configurata"})
+        loop = asyncio.get_running_loop()
+        files = await loop.run_in_executor(None, list_log_files, self.log_dir)
+        result = []
+        for path in files:
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            result.append({"name": path.name, "size": stat.st_size, "mtime": stat.st_mtime})
+        return web.json_response({"files": result})
+
+    async def log_file(self, request: web.Request) -> web.StreamResponse:
+        """Ultima parte di un file di log, filtrata per livello e testo (al massimo REMOTE_LOG_LINES righe)."""
+        from scada_core.log_paths import filter_lines, list_log_files, read_tail
+
+        session = self._require_operator(request)
+        name = request.query.get("f", "")
+        level = request.query.get("level", "")[:10]
+        text = request.query.get("text", "")[:200]
+        if self.log_dir is None:
+            raise web.HTTPNotFound()
+        loop = asyncio.get_running_loop()
+
+        def read() -> dict[str, Any] | None:
+            path = next((p for p in list_log_files(self.log_dir) if p.name == name), None)   # solo nomi elencati
+            if path is None:
+                return None
+            content, truncated = read_tail(path, REMOTE_LOG_BYTES)
+            lines = filter_lines(content.splitlines(), level, text)
+            cut = len(lines) > REMOTE_LOG_LINES
+            return {"name": path.name, "lines": lines[-REMOTE_LOG_LINES:], "truncated": truncated or cut,
+                    "size": path.stat().st_size}
+
+        try:
+            result = await loop.run_in_executor(None, read)
+        except OSError as exc:
+            return web.json_response({"error": f"file non leggibile: {exc.strerror or exc}"}, status=500)
+        if result is None:
+            raise web.HTTPNotFound()
+        if request.query.get("poll") != "1":           # gli aggiornamenti automatici non riempiono il registro
+            self.audit.write("log_view", user=session.user, ip=self.client_ip(request), file=result["name"])
+        return web.json_response(result)
+
+    async def records(self, request: web.Request) -> web.StreamResponse:
+        """Record dello storico (tabella tag_log): un tag o tutti, ultime N ore o intervallo."""
+        _token, session = self._require(request)
+        provider = self.history_provider
+        if provider is None:
+            return web.json_response({"records": [], "error": "storico non disponibile: database non configurato o disattivato"})
+        query = request.query
+        tag = query.get("tag", "").strip()
+        registry = self.backend.registry
+        if tag and tag not in registry:
+            return web.json_response({"records": [], "error": f"tag {tag!r} inesistente"})
+        try:
+            limit = max(1, min(int(query.get("limit", "2000")), REMOTE_RECORDS_MAX))
+            if query.get("start") and query.get("end"):
+                start = datetime.fromtimestamp(float(query["start"]), timezone.utc)
+                end = datetime.fromtimestamp(float(query["end"]), timezone.utc)
+            else:
+                hours = max(0.01, min(float(query.get("hours", "24")), 24 * 366))
+                end = datetime.now(timezone.utc)
+                start = end - timedelta(hours=hours)
+        except (ValueError, OverflowError, OSError):
+            raise web.HTTPBadRequest(text="parametri non validi") from None
+        if end <= start:
+            return web.json_response({"records": [], "error": "la fine deve essere dopo l'inizio"})
+        loop = asyncio.get_running_loop()
+        try:
+            rows = await loop.run_in_executor(None, provider.records, [tag] if tag else [], start, end, limit)
+        except Exception as exc:  # noqa: BLE001 - HistoryError o database
+            return web.json_response({"records": [], "error": str(exc)})
+        self.audit.write("history_query", user=session.user, ip=self.client_ip(request), tag=tag or "*",
+                         start=start.isoformat(timespec="seconds"), end=end.isoformat(timespec="seconds"), rows=len(rows))
+        records = [[t, n, v if v is None or math.isfinite(v) else None, x, q] for t, n, v, x, q in rows]
+        return web.json_response({"records": records, "limit": limit})
+
     # ---- WebSocket ----
     async def websocket(self, request: web.Request) -> web.StreamResponse:
         if not self._origin_ok(request):
@@ -548,7 +648,9 @@ def run(config: ConfigFile, remote: RemoteConfig, source: str | None = None) -> 
     except Exception as exc:
         logger.info("Storico MariaDB non disponibile per l'accesso remoto: {}", exc)
     audit = AuditLog(remote.audit_file)
-    server = RemoteServer(remote, users, audit, context, QtInvoker(), bus.history)
+    from scada_core.log_paths import log_dir
+
+    server = RemoteServer(remote, users, audit, context, QtInvoker(), bus.history, log_dir(config))
     try:
         backend = Backend(bus, runtime.registry, project_path, audit, broadcast=server.broadcast, subscribe=runtime.subscribe)
     except Exception as exc:

@@ -432,7 +432,7 @@ Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico 
 | **Gauge** | strumento analogico a lancetta, ad arco di riempimento o entrambi. Si impostano minimo e massimo, intervallo delle tacche di misura (numerate) e di divisione, decimali della scala, ampiezza dell'arco (270° classico, 240° tachimetro, 180° semicerchio, 90° quadrante) e rotazione, fasce colorate (`2400-2700 #f1c40f; 2700-3000 #e74c3c`), colori. *Indicatori aggiuntivi*: setpoint, limiti consigliati… da un tag o con valore fisso, ognuno con etichetta (in legenda col suo valore), colore e forma (triangolo sulla scala, lancetta sottile, tacca lunga, pallino). Fuori scala la lancetta si ferma all'estremo. |
 | **Pulsante macro** | esegue una macro del progetto (vedi sotto), chiedendo la conferma impostata nella macro; mentre la macro è in corso prende il "colore in esecuzione" e ignora altri click. Un tag Bool facoltativo lo colora quando vale TRUE (es. lo stato che la macro comanda). |
 | **Pulsante ricetta** | salva con un nome i valori attuali dei tag di una ricetta (*Salva*), oppure ne sceglie una salvata, mostra il confronto con i valori attuali e la scrive nei tag (*Carica*). Vedi **Ricette** più sotto. |
-| **Pulsante log / storico** | apre la finestra *Log e storico* sulla scheda scelta; con un tag e la scheda storico mostra subito i dati registrati di quel tag. |
+| **Pulsante log / storico** | apre la finestra *Log e storico* sulla scheda scelta; con un tag e la scheda storico mostra subito i dati registrati di quel tag. Funziona anche nell'accesso remoto: lo storico (con esportazione CSV) per tutti gli utenti, i file di log solo per gli operatori. |
 | **Multistato** | un tag numerico (Int, Word, DInt, Bool…) mostrato come uno degli stati programmati: per ogni stato valore, testo, colore di fondo, colore testo, colore bordo, immagine di fondo e lampeggio. Uno stato può valere per *tutti gli altri valori* (es. `Stato {value}?`). Nell'editor: *Aggiungi*, *Duplica* (copia lo stato selezionato con il valore successivo), *Copia su tutti* (porta aspetto, o aspetto e testo, dello stato selezionato su tutti gli altri, da ritoccare poi uno per uno). |
 | **Trend** | una o più serie (tag e colore), intervallo scelto dall'operatore (1 min … 24 h), cursore con ora e valori sotto il mouse, linee interrotte quando la qualità non è GOOD, tag booleani a gradino. |
 
@@ -654,7 +654,7 @@ sull'HMI locale.
 ## Test
 
 ```bash
-pytest                    # 305 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 306 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
@@ -684,6 +684,9 @@ heartbeat, NMT, SYNC). Nessuno è ancora stato provato su hardware reale.
   nel log applicativo); quelle da accesso remoto sono autenticate e registrate in `remote_audit.log`.
 - L'accesso remoto non riconosce gli allarmi e non modifica il progetto; i trend mostrano lo
   storico MariaDB e i valori ricevuti dall'avvio del servizio.
+- Log e storico da remoto: i file si scelgono solo dall'elenco della cartella dei log (mai un
+  percorso), se ne leggono al massimo l'ultimo 1 MB e 3000 righe; lo storico al massimo 20000
+  record per ricerca. Ogni consultazione è registrata in `remote_audit.log` (`log_view`, `history_query`).
 
 ## Licenza
 

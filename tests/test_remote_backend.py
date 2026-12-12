@@ -57,6 +57,8 @@ def test_payload_hides_macro_steps_and_server_paths(registry):
     assert payload["pages"][3]["popup"] and payload["pages"][0]["width"] > 0
     assert payload["macros"]["marcia"] == {"name": "Marcia", "confirm": ""} and "steps" not in json.dumps(payload["macros"])
     assert payload["tags"]["Motor_Start"]["writable"] and payload["tags"]["Recipe_Number"]["integer"]
+    assert len(payload["tag_list"]) == len(list(registry))                  # storico: tutti i tag, anche fuori dalle pagine
+    assert next(r for r in payload["tag_list"] if r[0] == "Tank_Level")[1] == registry.get("Tank_Level").description
     ms = next(w for w in payload["pages"][1]["widgets"] if w["type"] == "multistate")
     assert all("background" in s for s in ms["props"]["states"])          # stati normalizzati
     assert str(CONFIG_DIR) not in json.dumps(payload)
