@@ -160,3 +160,45 @@ def test_values_alarms_history_and_project_reload(remote, tmp_path):
     os.utime(remote.project_path, (time.time() + 5, time.time() + 5))
     assert remote.check_project() and received[-1]["type"] == "init"
     assert received[-1]["project"]["pages"][0]["title"] == "Motore rinominato"
+
+
+def test_recipe_button_saves_lists_reads_and_loads_from_remote(remote):
+    bus, writes = remote.bus, remote.bus._writer.writes
+    assert remote.payload["recipes"]["formato"] == {"name": "Formato", "tags": ["Speed_Setpoint", "Recipe_Number"]}
+    viewer = remote.attach(session("visualizzatore"), lambda _m: None)
+    with pytest.raises(CommandError, match="solo visualizzare"):
+        viewer.handle({"action": "recipe_list", "page": "serbatoio", "widget": "btn_ricetta_salva"})
+    client = remote.attach(session(), lambda _m: None)
+    save = {"page": "serbatoio", "widget": "btn_ricetta_salva"}
+    load = {"page": "serbatoio", "widget": "btn_ricetta_carica"}
+    assert client.handle({"action": "recipe_list", **save}) == {"ok": True, "saved": []}
+    with pytest.raises(CommandError, match="nessun tag ha un valore"):
+        client.handle({"action": "recipe_save", "name": "Vuota", **save})
+    publish(bus, "Speed_Setpoint", 1200.0)
+    publish(bus, "Recipe_Number", 4)
+    result = client.handle({"action": "recipe_save", "name": "Vasetto 250 g", **save})
+    assert result["ok"] and "2 valori" in result["text"]
+    assert (remote.recipe_store.folder("formato") / "Vasetto 250 g.json").exists()
+    with pytest.raises(CommandError, match="esiste già"):           # sovrascrive solo se confermato
+        client.handle({"action": "recipe_save", "name": "Vasetto 250 g", **save})
+    client.handle({"action": "recipe_save", "name": "Vasetto 250 g", "overwrite": True, **save})
+    with pytest.raises(CommandError, match="azione non valida"):     # il pulsante «salva» non carica
+        client.handle({"action": "recipe_load", "name": "Vasetto 250 g", **save})
+    listed = client.handle({"action": "recipe_list", **load})["saved"]
+    assert [d["name"] for d in listed] == ["Vasetto 250 g"]
+    read = client.handle({"action": "recipe_read", "name": "Vasetto 250 g", **load})
+    assert read["values"] == {"Speed_Setpoint": 1200.0, "Recipe_Number": 4}
+    with pytest.raises(CommandError, match="non trovata"):
+        client.handle({"action": "recipe_read", "name": "Altra", **load})
+    writes.clear()
+    result = client.handle({"action": "recipe_load", "name": "Vasetto 250 g", **load})
+    assert "2 valori scritti" in result["text"]
+    assert sorted(writes) == [("Recipe_Number", 4), ("Speed_Setpoint", 1200.0)]
+    events = [json.loads(line)["event"] for line in remote.audit_path.read_text().splitlines()]
+    assert "recipe_save" in events and "recipe_load" in events
+
+
+def test_remote_macro_recipe_step_needs_a_fixed_name(remote):
+    client = remote.attach(session(), lambda _m: None)
+    assert "nome fisso" in client._macro_recipe("load", "formato", "")
+    assert "non trovata" in client._macro_recipe("load", "formato", "Inesistente")

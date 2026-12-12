@@ -10,6 +10,9 @@ Un pulsante a pressione mantenuta da remoto torna a FALSE al rilascio, alla disc
 MOMENTARY_MAX_S secondi; gli impulsi li temporizza il server, non il browser.
 Eventi e macro di apertura/chiusura delle pagine restano dell'HMI locale: da remoto partono solo
 le macro avviate esplicitamente (pulsanti macro e tocchi).
+Ricette: il «Pulsante ricetta» chiede al server l'elenco dei salvataggi e i loro valori, poi salva
+o carica per nome; ogni valore caricato passa per gli stessi controlli di una scrittura remota.
+Nelle macro avviate da remoto i passi ricetta funzionano solo con un nome fisso.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from PySide6.QtCore import QObject, QTimer
 from hmi.macro_engine import MacroEngine
 from hmi.params import params_key, substitute, substitute_text
 from hmi.project import HmiProject, PageSpec, WidgetSpec
+from hmi.recipes import RecipeError, RecipeStore, clean_name, collect_values, prepare_writes
 from hmi.tag_bus import TagBus
 from scada_core.alarms import AlarmEngine
 from scada_core.models import TagValue, TagValueError, coerce_value, int_range
@@ -104,6 +108,7 @@ def project_payload(project: HmiProject, registry: TagRegistry) -> dict[str, Any
         "name": project.name,
         "pages": pages,
         "macros": {m.id: {"name": m.name, "confirm": m.confirm} for m in project.macros},
+        "recipes": {r.id: {"name": r.name, "tags": list(r.tags)} for r in project.recipes},
         "tags": tags,
     }
 
@@ -136,7 +141,8 @@ class RemoteClient(QObject):
         self.popups: dict[str, tuple[str, dict[str, str]]] = {}
         self.held: dict[str, QTimer] = {}
         self.engine = MacroEngine(backend.bus, backend.registry, backend.project, self._navigate, self,
-                                  open_popup=self._open_popup, close_popup=self._close_popup)
+                                  open_popup=self._open_popup, close_popup=self._close_popup,
+                                  recipe_action=self._macro_recipe)
         self.engine.active = False        # niente eventi né macro di pagina da remoto
         self.engine.message.connect(lambda text, error: self.send({"type": "message", "text": text, "error": error}))
         self.engine.started.connect(lambda _id, _src: self._send_runs())
@@ -172,6 +178,16 @@ class RemoteClient(QObject):
         for popup_id in ids:
             self.popups.pop(popup_id, None)
             self.send({"type": "popup_close", "id": popup_id})
+
+    def _macro_recipe(self, action: str, recipe_id: str, name: str) -> str:
+        if not name:
+            return "da remoto il passo ricetta richiede un nome fisso"
+        try:
+            text = self.backend.run_recipe(self.session, action, recipe_id, name, reason="macro")
+        except CommandError as exc:
+            return str(exc)
+        self.send({"type": "message", "text": text, "error": False})
+        return ""
 
     def _send_runs(self) -> None:
         self.send({"type": "runs", "keys": sorted(self.engine.runs)})
@@ -230,6 +246,8 @@ class RemoteClient(QObject):
             if not started:
                 raise CommandError(f"la macro «{macro.name}» è già in esecuzione")
             return {"ok": True}
+        if spec.type == "recipe_button":
+            return self._recipe(spec, page, action, msg)
         if spec.type not in WRITE_TYPES or not spec.tag:
             raise CommandError("l'oggetto non comanda un tag")
         mode = str(spec.props.get("mode", "momentary")).lower() if spec.type == "button" else ""
@@ -253,6 +271,31 @@ class RemoteClient(QObject):
         else:
             raise CommandError("azione non valida per l'oggetto")
         return {"ok": True}
+
+    def _recipe(self, spec: WidgetSpec, page: PageSpec, action: str, msg: dict[str, Any]) -> dict[str, Any]:
+        """Pulsante ricetta: elenco dei salvataggi, valori di uno, salvataggio, caricamento.
+        L'azione (salva o carica) è quella dell'oggetto: il browser non può cambiarla."""
+        recipe = self.backend.project.recipe(str(spec.props.get("recipe") or ""))
+        if recipe is None:
+            raise CommandError("ricetta inesistente")
+        mode = "save" if str(spec.props.get("action", "load")).lower() == "save" else "load"
+        store = self.backend.recipe_store
+        name = str(msg.get("name") or "")
+        if action == "recipe_list":
+            saved = [{"name": d.name, "saved": d.saved_text} for d in store.list(recipe)]
+            return {"ok": True, "saved": saved}
+        if action == "recipe_read":
+            try:
+                data = store.load(recipe, name)
+            except RecipeError as exc:
+                raise CommandError(str(exc)) from None
+            return {"ok": True, "name": data.name, "saved": data.saved_text,
+                    "values": {k: _json_value(v) for k, v in data.values.items()}}
+        if action != f"recipe_{mode}":
+            raise CommandError("azione non valida per l'oggetto")
+        text = self.backend.run_recipe(self.session, mode, recipe.id, name, page=page.id, widget=spec.id,
+                                       overwrite=bool(msg.get("overwrite")))
+        return {"ok": True, "text": text}
 
     def _numeric(self, spec: WidgetSpec, raw: Any) -> Any:
         tag = self.backend.registry.get(spec.tag) if spec.tag in self.backend.registry else None
@@ -401,6 +444,59 @@ class Backend(QObject):
         self.audit_event(session, "write", tag=name, value=value, page=page, widget=widget, reason=reason)
         logger.info("Remoto {}@{}: {} = {!r}{}", session.user, session.ip, name, value, f" ({reason})" if reason else "")
         self.bus.write(name, value)
+
+    # ---- ricette ----
+    @property
+    def recipe_store(self) -> RecipeStore:
+        return RecipeStore.for_project(self.project_path)
+
+    def run_recipe(self, session: Session, action: str, recipe_id: str, name: str, *, page: str = "",
+                   widget: str = "", reason: str = "", overwrite: bool = True) -> str:
+        """Salva o carica una ricetta per conto di un utente remoto; restituisce il messaggio da
+        mostrare. CommandError se non si può fare (il salvataggio non sovrascrive senza `overwrite`)."""
+        if not session.can_write:
+            raise CommandError("il tuo utente può solo visualizzare")
+        recipe = self.project.recipe(recipe_id)
+        if recipe is None:
+            raise CommandError(f"ricetta {recipe_id!r} inesistente")
+        store = self.recipe_store
+        try:
+            name = clean_name(name)
+            if action == "save":
+                values, missing = collect_values(recipe, self.value)
+                if not values:
+                    raise CommandError(f"ricetta «{recipe.name}»: nessun tag ha un valore valido da salvare")
+                if not overwrite and store.exists(recipe, name):
+                    raise CommandError(f"«{name}» esiste già")
+                data = store.save(recipe, name, values)
+            elif action == "load":
+                data = store.load(recipe, name)
+            else:
+                raise CommandError(f"azione {action!r} sconosciuta")
+        except RecipeError as exc:
+            raise CommandError(str(exc)) from None
+        if action == "save":
+            self.audit_event(session, "recipe_save", recipe=recipe.id, name=data.name, page=page, widget=widget,
+                             values=len(values))
+            logger.info("Remoto {}@{}: ricetta {} salvata come «{}» ({} valori)", session.user, session.ip,
+                        recipe.id, data.name, len(values))
+            text = f"Ricetta «{data.name}» salvata ({len(values)} valori)"
+            return text + (f" — senza valore valido: {', '.join(missing)}" if missing else "")
+        writes, problems = prepare_writes(recipe, data, self.registry)
+        why = f"ricetta {recipe.id} «{data.name}»" + (f" ({reason})" if reason else "")
+        written = 0
+        for tag, value in writes:
+            try:
+                self.write(tag, value, session, page=page, widget=widget, reason=why)
+                written += 1
+            except CommandError as exc:
+                problems.append(str(exc))
+        self.audit_event(session, "recipe_load", ok=written > 0, recipe=recipe.id, name=data.name, page=page,
+                         widget=widget, written=written, problems=len(problems))
+        if not written:
+            raise CommandError(f"ricetta «{data.name}»: nessun valore scritto" + ("\n" + "\n".join(problems) if problems else ""))
+        text = f"Ricetta «{data.name}» caricata: {written} valori scritti"
+        return text + (f"; non scritti: {'; '.join(problems)}" if problems else "")
 
     def _on_write_failed(self, name: str, message: str) -> None:
         client, when = self._last_writer.get(name, (None, 0.0))

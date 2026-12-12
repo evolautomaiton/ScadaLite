@@ -78,3 +78,19 @@ input, select { font:inherit; color:var(--text); background:#141a1f; border:1px 
 .dialog-box { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:18px; width:min(400px, 100%); }
 .dialog-box p { margin:0 0 16px; white-space:pre-wrap; }
 .dialog-buttons { display:flex; justify-content:flex-end; gap:8px; }
+
+/* ricette */
+.recipe-dialog { z-index:80; }
+.recipe-box { width:min(560px, 100%); max-height:calc(100vh - 32px); display:flex; flex-direction:column; }
+.recipe-box h3 { margin:0 0 12px; font-size:16px; }
+.recipe-body { overflow:auto; min-height:0; display:flex; flex-direction:column; gap:10px; margin-bottom:14px; }
+.recipe-name { display:flex; flex-direction:column; gap:4px; color:var(--muted); font-size:12px; }
+.recipe-name input { font-size:15px; }
+.recipe-select { width:100%; }
+.recipe-table { width:100%; border-collapse:collapse; font-size:13px; }
+.recipe-table th, .recipe-table td { text-align:left; padding:4px 8px; border-bottom:1px solid #2b3138; }
+.recipe-table td + td { text-align:right; font-family:monospace; }
+.recipe-table th + th { text-align:right; }
+.recipe-table tr.readonly td { color:var(--muted); }
+.recipe-table tr.diff td { color:#e67e22; font-weight:bold; }
+.recipe-note { margin:0; color:var(--muted); font-size:12px; }

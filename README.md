@@ -482,6 +482,10 @@ In esercizio:
 - Dalle **macro**: passi *Salva ricetta* / *Carica ricetta* con un nome fisso (es. una ricetta di
   sicurezza caricata da un evento) o vuoto, per far scegliere l'operatore (se annulla, la macro
   finisce lì senza errore).
+- Dall'**accesso remoto** (solo operatori): il pulsante ricetta apre le stesse finestre nel browser
+  (nome con l'elenco dei salvataggi; scelta, confronto e conferma prima di caricare). Il server
+  controlla ogni valore come una scrittura remota e registra salvataggi e caricamenti in
+  `remote_audit.log`. Nelle macro avviate da remoto i passi ricetta funzionano solo con un nome fisso.
 
 I valori stanno in file JSON leggibili, uno per nome, in `config/ricette/<id ricetta>/<nome>.json`:
 si copiano tra impianti o si salvano insieme al progetto. Le ricette (nome e tag) stanno nel
@@ -554,7 +558,7 @@ sul disco, i browser collegati lo ricaricano.
 **Ruoli.**
 
 - *Visualizzatore*: vede pagine, valori, trend e allarmi; non comanda nulla.
-- *Operatore*: inoltre usa pulsanti, inserimenti numerici e macro. Prima del comando chiede le
+- *Operatore*: inoltre usa pulsanti, inserimenti numerici, macro e pulsanti ricetta. Prima del comando chiede le
   stesse conferme dell'HMI.
 
 Da remoto partono solo le macro avviate da un pulsante o da un tocco. Gli eventi e le macro di
@@ -634,7 +638,7 @@ sull'HMI locale.
 ## Test
 
 ```bash
-pytest                    # 273 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 302 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 

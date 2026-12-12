@@ -15,7 +15,7 @@
   const ACTIVITY_MS = 60000;
 
   const state = {
-    csrf: "", user: "", role: "", ws: null, project: null, pages: {}, tags: {}, macros: {},
+    csrf: "", user: "", role: "", ws: null, project: null, pages: {}, tags: {}, macros: {}, recipes: {},
     values: {}, alarms: [], page: "", views: [], popups: {}, runs: new Set(), pending: {}, nextId: 1,
     lastActivity: 0, activitySent: 0, retry: 0, closedByServer: false, blinkOn: true,
   };
@@ -276,7 +276,7 @@
         const resolve = state.pending[msg.id];
         delete state.pending[msg.id];
         if (!msg.ok) toast(msg.error || "Comando rifiutato", true);
-        if (resolve) resolve(Boolean(msg.ok));
+        if (resolve) resolve(msg.ok ? msg : false);   // la risposta (vera) porta gli eventuali dati
         break;
       }
       case "logout":
@@ -293,6 +293,7 @@
     state.project = project;
     state.tags = project.tags || {};
     state.macros = project.macros || {};
+    state.recipes = project.recipes || {};
     state.pages = {};
     for (const page of project.pages) state.pages[page.id] = page;
     $("project-name").textContent = project.name || "scada-lite";
@@ -502,6 +503,130 @@
     return send({ action, page: view.ctx.page, popup: view.ctx.popup, widget: view.spec.id, ...(extra || {}) });
   }
 
+  // ---- ricette ---------------------------------------------------------------------------------
+  function tagFmt(name, value) {
+    const meta = state.tags[name] || {};
+    if (value === null || value === undefined) return "—";
+    if (typeof value === "boolean") return value ? "1" : "0";
+    const text = typeof value === "number" ? value.toLocaleString(undefined, { maximumFractionDigits: meta.integer ? 0 : 4 }) : String(value);
+    return meta.unit ? `${text} ${meta.unit}` : text;
+  }
+  function sameValue(a, b) {
+    if (a === null || a === undefined || b === null || b === undefined) return false;
+    const x = num(a), y = num(b);
+    return x !== null && y !== null ? Math.abs(x - y) < 1e-9 : String(a) === String(b);
+  }
+  function recipeDialog(title) {   // finestra modale; le conferme (#dialog) le stanno sopra
+    const back = el("div", "dialog recipe-dialog", document.body);
+    const box = el("div", "dialog-box recipe-box", back);
+    el("h3", "", box).textContent = title;
+    const body = el("div", "recipe-body", box);
+    const buttons = el("div", "dialog-buttons", box);
+    const cancel = el("button", "secondary", buttons);
+    cancel.type = "button";
+    cancel.textContent = "Annulla";
+    const ok = el("button", "", buttons);
+    ok.type = "button";
+    const close = () => { back.remove(); document.removeEventListener("keydown", onKey); };
+    const onKey = (e) => { if (e.key === "Escape" && $("dialog").classList.contains("hidden")) close(); };
+    document.addEventListener("keydown", onKey);
+    cancel.addEventListener("click", close);
+    return { body, ok, close };
+  }
+  function valuesTable(parent, recipe, saved) {
+    const table = el("table", "recipe-table", parent);
+    const head = el("tr", "", el("thead", "", table));
+    for (const text of saved ? ["Tag", "Salvato", "Attuale"] : ["Tag", "Valore attuale"]) el("th", "", head).textContent = text;
+    const tbody = el("tbody", "", table);
+    for (const name of recipe.tags) {
+      const row = el("tr", "", tbody);
+      const meta = state.tags[name] || {};
+      const cell = el("td", "", row);
+      cell.textContent = name;
+      cell.title = meta.description || "";
+      if (!meta.writable) { row.classList.add("readonly"); cell.title = (cell.title ? cell.title + " — " : "") + "sola lettura: non viene reimpostato"; }
+      const v = tagValue(name), current = v && v[1] ? v[0] : null;
+      if (saved) {
+        const has = Object.prototype.hasOwnProperty.call(saved, name);
+        el("td", "", row).textContent = has ? tagFmt(name, saved[name]) : "non salvato";
+        if (has && meta.writable && !sameValue(saved[name], current)) row.classList.add("diff");
+      }
+      el("td", "", row).textContent = current === null ? "nessun valore" : tagFmt(name, current);
+    }
+    return table;
+  }
+
+  async function saveRecipe(view, recipe) {
+    const list = await command(view, "recipe_list");
+    if (!list) return;
+    const names = list.saved.map((d) => d.name);
+    const dlg = recipeDialog(`Salva ricetta «${recipe.name}»`);
+    const label = el("label", "recipe-name", dlg.body);
+    label.textContent = "Nome";
+    const input = el("input", "", label);
+    input.maxLength = 100;
+    input.autocomplete = "off";
+    input.setAttribute("list", "recipe-names");
+    const datalist = el("datalist", "", label);
+    datalist.id = "recipe-names";
+    for (const n of names) el("option", "", datalist).value = n;
+    valuesTable(dlg.body, recipe, null);
+    dlg.ok.textContent = "Salva";
+    const submit = async () => {
+      const name = input.value.trim();
+      if (!name) { toast("Scrivi un nome", true); input.focus(); return; }
+      const exists = names.some((n) => n.toLowerCase() === name.toLowerCase());
+      if (exists && !(await confirmDialog(`«${name}» esiste già: sovrascrivere?`))) return;
+      const result = await command(view, "recipe_save", { name, overwrite: exists });
+      if (result) { dlg.close(); toast(result.text || "Ricetta salvata"); }
+    };
+    dlg.ok.addEventListener("click", submit);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+    input.focus();
+  }
+
+  async function loadRecipe(view, recipe) {
+    const list = await command(view, "recipe_list");
+    if (!list) return;
+    if (!list.saved.length) { toast(`Nessun salvataggio della ricetta «${recipe.name}»`, true); return; }
+    const dlg = recipeDialog(`Carica ricetta «${recipe.name}»`);
+    const select = el("select", "recipe-select", dlg.body);
+    select.size = Math.min(6, Math.max(2, list.saved.length));
+    for (const d of list.saved) {
+      const option = el("option", "", select);
+      option.value = d.name;
+      option.textContent = d.saved ? `${d.name}  —  ${d.saved}` : d.name;
+    }
+    const detail = el("div", "recipe-detail", dlg.body);
+    const note = el("p", "recipe-note", dlg.body);
+    note.textContent = "In arancione i valori diversi da quelli attuali.";
+    dlg.ok.textContent = "Carica nei tag";
+    dlg.ok.disabled = true;
+    let chosen = null, seq = 0;
+    const show = async () => {
+      const name = select.value, mine = ++seq;
+      chosen = null;
+      dlg.ok.disabled = true;
+      const data = await command(view, "recipe_read", { name });
+      if (mine !== seq || !document.body.contains(detail)) return;
+      detail.textContent = "";
+      if (!data) return;
+      chosen = data;
+      valuesTable(detail, recipe, data.values);
+      dlg.ok.disabled = false;
+    };
+    select.addEventListener("change", show);
+    dlg.ok.addEventListener("click", async () => {
+      if (!chosen) return;
+      if (!(await confirmDialog(`Caricare «${chosen.name}» e scrivere i valori nei tag della ricetta?`))) return;
+      const result = await command(view, "recipe_load", { name: chosen.name });
+      if (result) { dlg.close(); toast(result.text || "Ricetta caricata"); }
+    });
+    select.selectedIndex = 0;
+    select.focus();
+    show();
+  }
+
   function canvasFor(view) {
     const canvas = el("canvas", "", view.node);
     view.resize = () => {
@@ -629,6 +754,24 @@
         const running = state.runs.has(key);
         const on = s.tag && (good(s.tag) === true || good(s.tag) === 1);
         b.style.background = b.disabled ? "" : running ? prop(s, "running_color", "#d68910") : on ? prop(s, "on_color", "#2e86de") : prop(s, "color", "#3b4450");
+      };
+    },
+
+    recipe_button(view) {
+      const s = view.spec, b = el("button", "w-button", view.node);
+      b.type = "button";
+      const recipeId = prop(s, "recipe", "");
+      const recipe = state.recipes[recipeId];
+      const saving = String(prop(s, "action", "load")).toLowerCase() === "save";
+      b.textContent = s.label || `${saving ? "Salva" : "Carica"} ${recipe ? recipe.name : recipeId || "ricetta"}`;
+      if (prop(s, "font_size")) b.style.fontSize = prop(s, "font_size") + "pt";
+      b.addEventListener("click", () => {
+        if (canWrite() && recipe) (saving ? saveRecipe : loadRecipe)(view, recipe);
+      });
+      view.draw = () => {
+        b.disabled = !canWrite() || !recipe;
+        b.title = !canWrite() ? "Il tuo utente può solo visualizzare" : !recipe ? "Ricetta inesistente" : "";
+        b.style.background = b.disabled ? "" : prop(s, "color", "#3b4450");
       };
     },
 

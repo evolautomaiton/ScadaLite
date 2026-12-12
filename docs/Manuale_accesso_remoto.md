@@ -67,6 +67,9 @@ schermo intero.
   - verde: collegato;
   - rosso: collegamento interrotto; la pagina si ricollega da sola.
 - **Comandi (solo operatori):** pulsanti, valori numerici (scrivi il valore e premi ✓) e macro.
+- **Ricette (solo operatori):** *Salva …* chiede il nome (si può sceglierne uno esistente per
+  sovrascriverlo, con conferma); *Carica …* elenca i salvataggi, mostra in arancione i valori
+  diversi da quelli attuali e, dopo la conferma, li scrive nei tag.
   - Se un comando chiede conferma, compare una finestra «Conferma / Annulla».
   - Ogni comando viene registrato con il tuo nome.
 - **Finestre pop-up:** si spostano trascinando la barra del titolo e si chiudono con **×**.
