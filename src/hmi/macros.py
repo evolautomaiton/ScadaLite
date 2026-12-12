@@ -20,6 +20,8 @@ Nel progetto (chiave "macros"):
     {"do": "popup", "page": "motore", "params": {"start": "M1_Start", "nome": "1"}},
                                                                  apre una finestra pop-up con i parametri
     {"do": "close_popup"},                                       chiude la pop-up da cui è partita la macro
+    {"do": "recipe_save", "recipe": "formato", "name": "Turno A"},  salva i valori dei tag della ricetta
+    {"do": "recipe_load", "recipe": "formato", "name": "Turno A"},  li reimposta (nome vuoto = lo sceglie l'operatore)
     {"do": "stop"}                                               termina la macro
   ]
 }
@@ -45,7 +47,8 @@ OPS = ("=", "!=", "<", "<=", ">", ">=")
 OP_LABELS = {"=": "=", "!=": "≠", "<": "<", "<=": "≤", ">": ">", ">=": "≥"}
 MATCHES = ("all", "any")
 MATCH_LABELS = {"all": "tutte vere (E)", "any": "almeno una vera (O)"}
-STEP_TYPES = ("set", "toggle", "add", "pulse", "wait", "wait_until", "if", "page", "popup", "close_popup", "message", "macro", "stop")
+STEP_TYPES = ("set", "toggle", "add", "pulse", "wait", "wait_until", "if", "page", "popup", "close_popup",
+              "recipe_save", "recipe_load", "message", "macro", "stop")
 STEP_LABELS = {
     "set": "Scrivi valore",
     "toggle": "Inverti (Bool)",
@@ -57,6 +60,8 @@ STEP_LABELS = {
     "page": "Apri pagina",
     "popup": "Apri finestra pop-up",
     "close_popup": "Chiudi finestra pop-up",
+    "recipe_save": "Salva ricetta",
+    "recipe_load": "Carica ricetta",
     "message": "Messaggio",
     "macro": "Esegui macro",
     "stop": "Termina macro",
@@ -215,6 +220,10 @@ def describe_step(step: dict[str, Any]) -> str:
         return f"apri pop-up {step.get('page') or '?'}" + (f" ({args})" if args else "")
     if kind == "close_popup":
         return "chiudi pop-up"
+    if kind in ("recipe_save", "recipe_load"):
+        verb = "salva" if kind == "recipe_save" else "carica"
+        name = step.get("name") or ""
+        return f"{verb} ricetta {step.get('recipe') or '?'}" + (f" «{name}»" if name else " (nome chiesto all'operatore)")
     if kind == "message":
         return f"messaggio «{step.get('text', '')}»"
     if kind == "macro":
@@ -291,11 +300,17 @@ class MacroSpec:
     def called_macros(self) -> list[str]:
         return [s["macro"] for s in walk_steps(self.steps) if s.get("do") == "macro" and s.get("macro")]
 
+    def used_recipes(self) -> list[str]:
+        return [s["recipe"] for s in walk_steps(self.steps) if s.get("do") in ("recipe_save", "recipe_load") and s.get("recipe")]
+
     def popup_calls(self) -> list[tuple[str, dict[str, str]]]:
         """Finestre pop-up aperte dalla macro: (pagina, parametri)."""
         return [(str(s.get("page") or ""), dict(s.get("params") or {})) for s in walk_steps(self.steps) if s.get("do") == "popup"]
 
-    def problems(self, registry: Any, page_ids: set[str], macro_ids: set[str], popup_ids: set[str] | None = None) -> list[str]:
+    def problems(
+        self, registry: Any, page_ids: set[str], macro_ids: set[str], popup_ids: set[str] | None = None,
+        recipe_ids: set[str] | None = None,
+    ) -> list[str]:
         """Problemi di configurazione (tag inesistenti o non scrivibili, pagine e macro mancanti).
 
         I tag con segnaposto ({start}) sono parametri di una pop-up: si controllano solo dopo la
@@ -328,6 +343,8 @@ class MacroSpec:
                     problems.append(f"{label}: pagina {step.get('page')!r} inesistente")
                 elif popup_ids is not None and step.get("page") not in popup_ids:
                     problems.append(f"{label}: la pagina {step.get('page')!r} non è una finestra pop-up")
+            if kind in ("recipe_save", "recipe_load") and recipe_ids is not None and step.get("recipe") not in recipe_ids:
+                problems.append(f"{label}: ricetta {step.get('recipe')!r} inesistente")
             if kind == "macro" and step.get("macro") not in macro_ids:
                 problems.append(f"{label}: macro {step.get('macro')!r} inesistente")
             if kind in ("if", "wait_until") and not normalize_condition(step.get("when"))["items"]:

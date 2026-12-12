@@ -829,6 +829,7 @@ class _PropField:
         base_dir: Path,
         pages: dict[str, str] | None = None,
         macros: dict[str, str] | None = None,
+        recipes: dict[str, str] | None = None,
     ) -> None:
         self.definition = definition
         kind = definition.kind
@@ -868,6 +869,17 @@ class _PropField:
             self.editor.setCurrentIndex(max(0, self.editor.findData(target)))
             if not macros:
                 self.editor.setToolTip("Nessuna macro nel progetto: creale da Modifica > Macro…")
+        elif kind == "recipe":
+            self.editor = QComboBox()
+            self.editor.addItem("(nessuna)", "")
+            for recipe_id, name in (recipes or {}).items():
+                self.editor.addItem(f"{name}  ({recipe_id})", recipe_id)
+            target = str(shown or "")
+            if target and self.editor.findData(target) < 0:
+                self.editor.addItem(f"{target}  (inesistente)", target)
+            self.editor.setCurrentIndex(max(0, self.editor.findData(target)))
+            if not recipes:
+                self.editor.setToolTip("Nessuna ricetta nel progetto: creale da Modifica > Ricette…")
         elif kind == "color":
             self.editor = _ColorEdit(str(current) if present and current else "", default)
         elif kind == "text":
@@ -913,7 +925,7 @@ class _PropField:
             value: Any = self.editor.isChecked()  # type: ignore[attr-defined]
         elif d.kind == "choice":
             value = self.editor.currentText()  # type: ignore[attr-defined]
-        elif d.kind in ("page", "macro"):
+        elif d.kind in ("page", "macro", "recipe"):
             value = self.editor.currentData() or None  # type: ignore[attr-defined]
             if value is None:
                 return False, None
@@ -981,9 +993,10 @@ class PropertiesDialog(QDialog):
         base_dir: Path | None = None,
         pages: dict[str, str] | None = None,
         macros: dict[str, str] | None = None,
+        recipes: dict[str, str] | None = None,
     ) -> None:
         """`pages`: pagine del progetto (id -> titolo), per i pulsanti di navigazione;
-        `macros`: macro del progetto (id -> nome), per i pulsanti macro."""
+        `macros`: macro del progetto (id -> nome), per i pulsanti macro; `recipes`: ricette (id -> nome)."""
         super().__init__(parent)
         self.base_dir = base_dir or Path.cwd()
         self.spec = spec
@@ -1067,7 +1080,8 @@ class PropertiesDialog(QDialog):
             props_form = QFormLayout(props_box)
             for definition in schema:
                 present = definition.key in spec.props
-                prop_field = _PropField(definition, spec.props.get(definition.key), present, registry, self.base_dir, pages, macros)
+                prop_field = _PropField(definition, spec.props.get(definition.key), present, registry, self.base_dir, pages, macros,
+                                        recipes)
                 self.fields.append(prop_field)
                 props_form.addRow(definition.label, prop_field.editor)
             scroll = QScrollArea()

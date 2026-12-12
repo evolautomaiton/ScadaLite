@@ -234,13 +234,15 @@ class StepEditor(QGroupBox):
         pages: dict[str, str],
         macros: Callable[[], dict[str, str]],
         popups: dict[str, list[str]] | None = None,
+        recipes: dict[str, str] | None = None,
     ) -> None:
-        """`popups`: pagine pop-up con i parametri che usano (id -> nomi)."""
+        """`popups`: pagine pop-up con i parametri che usano (id -> nomi); `recipes`: ricette (id -> nome)."""
         super().__init__("Passo selezionato")
         self.registry = registry
         self.pages = pages
         self.macros = macros
         self.popups = popups or {}
+        self.recipes = recipes or {}
         self.step: dict[str, Any] | None = None
         self.form = QFormLayout(self)
         self._show_empty()
@@ -334,6 +336,8 @@ class StepEditor(QGroupBox):
                           "se la macro non è partita da una pop-up le chiude tutte.")
             hint.setWordWrap(True)
             self.form.addRow(hint)
+        elif kind in ("recipe_save", "recipe_load"):
+            self._recipe_fields(step, save=kind == "recipe_save")
         elif kind == "message":
             text = QLineEdit(str(step.get("text", "")))
             text.setPlaceholderText("testo mostrato nella barra di stato")
@@ -350,6 +354,34 @@ class StepEditor(QGroupBox):
             self.form.addRow("Macro", combo)
         elif kind == "stop":
             self.form.addRow(QLabel("La macro termina qui (utile dentro un ramo «se»)."))
+
+    def _recipe_fields(self, step: dict[str, Any], *, save: bool) -> None:
+        combo = QComboBox()
+        for recipe_id, name in self.recipes.items():
+            combo.addItem(f"{name}  ({recipe_id})", recipe_id)
+        current = step.get("recipe")
+        if current and combo.findData(current) < 0:
+            combo.addItem(f"{current}  (inesistente)", current)
+        if not combo.count():
+            self.form.addRow(QLabel("Nessuna ricetta nel progetto: creala da Modifica › Ricette…"))
+            return
+        combo.setCurrentIndex(max(0, combo.findData(current)))
+        combo.currentIndexChanged.connect(lambda _i: self._set("recipe", combo.currentData()))
+        if not current:
+            self._set("recipe", combo.currentData())
+        self.form.addRow("Ricetta", combo)
+        name = QLineEdit(str(step.get("name") or ""))
+        name.setPlaceholderText("vuoto = lo sceglie l'operatore")
+        name.textChanged.connect(lambda text: self._set("name", text.strip() or None))
+        self.form.addRow("Nome", name)
+        hint = QLabel(
+            "Salva i valori attuali dei tag della ricetta con questo nome (sovrascrive se esiste già)."
+            if save else
+            "Scrive nei tag della ricetta i valori salvati con questo nome."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#8a949e;")
+        self.form.addRow("", hint)
 
     def _popup_fields(self, step: dict[str, Any]) -> None:
         combo = QComboBox()
@@ -527,7 +559,8 @@ class MacroEditorDialog(QDialog):
         self.tree.setMinimumHeight(150)
         steps_layout.addWidget(self.tree, 1)
         self.step_editor = StepEditor(registry, {p.id: p.title for p in project.pages}, self._macro_names,
-                                      {p.id: project.page_params(p) for p in project.pages if p.popup})
+                                      {p.id: project.page_params(p) for p in project.pages if p.popup},
+                                      {r.id: r.name for r in project.recipes})
         steps_layout.addWidget(self.step_editor)
         right_layout.addWidget(steps_box, 1)
         splitter.addWidget(right)
@@ -797,7 +830,8 @@ class MacroEditorDialog(QDialog):
         if macro is None or self.run_macro is None:
             return
         self._commit_steps()
-        problems = macro.problems(self.registry, {p.id for p in self.project.pages}, {m.id for m in self.macros})
+        problems = macro.problems(self.registry, {p.id for p in self.project.pages}, {m.id for m in self.macros},
+                                  recipe_ids={r.id for r in self.project.recipes})
         text = f"Eseguire ora «{macro.name}»?\nI comandi vengono scritti davvero sui tag del PLC."
         if problems:
             text += "\n\nAttenzione:\n• " + "\n• ".join(problems)
@@ -806,7 +840,8 @@ class MacroEditorDialog(QDialog):
 
     def problems(self) -> list[str]:
         page_ids, macro_ids = {p.id for p in self.project.pages}, {m.id for m in self.macros}
-        return [p for m in self.macros for p in m.problems(self.registry, page_ids, macro_ids)]
+        recipe_ids = {r.id for r in self.project.recipes}
+        return [p for m in self.macros for p in m.problems(self.registry, page_ids, macro_ids, recipe_ids=recipe_ids)]
 
     def accept(self) -> None:
         self._commit_steps()

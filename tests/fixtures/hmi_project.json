@@ -568,6 +568,30 @@
           "props": {
             "page": "trend"
           }
+        },
+        {
+          "id": "btn_ricetta_salva",
+          "type": "recipe_button",
+          "x": 420,
+          "y": 420,
+          "width": 160,
+          "height": 40,
+          "props": {
+            "recipe": "formato",
+            "action": "save"
+          }
+        },
+        {
+          "id": "btn_ricetta_carica",
+          "type": "recipe_button",
+          "x": 600,
+          "y": 420,
+          "width": 160,
+          "height": 40,
+          "props": {
+            "recipe": "formato",
+            "action": "load"
+          }
         }
       ]
     },
@@ -781,6 +805,17 @@
           "do": "message",
           "text": "Livello serbatoio alto"
         }
+      ]
+    }
+  ],
+  "recipes": [
+    {
+      "id": "formato",
+      "name": "Formato",
+      "description": "velocità e numero ricetta",
+      "tags": [
+        "Speed_Setpoint",
+        "Recipe_Number"
       ]
     }
   ]

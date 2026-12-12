@@ -56,6 +56,8 @@ from .alarms import AlarmManager, AlarmPanel
 from .editor import WIDGET_MIME, PageDialog, PropertiesDialog, WidgetPalette, new_widget_spec
 from .graphics import load_image, resolve_path
 from .log_viewer import LogSettingsDialog, LogViewerDialog
+from .recipe_ui import LoadRecipeDialog, RecipeEditorDialog, SaveRecipeDialog
+from .recipes import RecipeError, RecipeStore, collect_values, prepare_writes
 from .macro_engine import MacroEngine, run_key
 from .params import params_key, substitute, substitute_text
 from .project import HmiProject, PageSpec, WidgetSpec
@@ -65,6 +67,7 @@ from .widgets import (
     HmiWidget,
     MacroButtonWidget,
     PageButtonWidget,
+    RecipeButtonWidget,
     ShapeWidget,
     ViewerButtonWidget,
     create_widget,
@@ -85,6 +88,7 @@ class PageCanvas(QWidget):
     navigate = Signal(str)                              # pulsante pagina premuto: id della pagina
     macro_requested = Signal(str, str)                  # pulsante macro premuto: id macro, origine
     viewer_requested = Signal(str, str)                 # pulsante log / storico: scheda, tag
+    recipe_requested = Signal(str, str)                 # pulsante ricetta: azione (save | load), id ricetta
     new_page_requested = Signal()
 
     def __init__(
@@ -131,6 +135,9 @@ class PageCanvas(QWidget):
             widget.navigate_requested.connect(self.navigate)
         if isinstance(widget, ViewerButtonWidget):
             widget.viewer_requested.connect(self.viewer_requested)
+        if isinstance(widget, RecipeButtonWidget):
+            widget.recipe_requested.connect(self.recipe_requested)
+            widget.set_recipes({r.id: r.name for r in self.project.recipes})
         if isinstance(widget, MacroButtonWidget):
             widget.run_requested.connect(self.macro_requested)
             widget.set_macros({m.id: m for m in self.project.macros})
@@ -146,6 +153,13 @@ class PageCanvas(QWidget):
         for widget in self.widgets:
             if isinstance(widget, PageButtonWidget):
                 widget.set_pages(titles, self.page.id)
+
+    def refresh_recipes(self) -> None:
+        """Aggiorna i pulsanti ricetta dopo una modifica delle ricette."""
+        recipes = {r.id: r.name for r in self.project.recipes}
+        for widget in self.widgets:
+            if isinstance(widget, RecipeButtonWidget):
+                widget.set_recipes(recipes)
 
     def refresh_macros(self, running: set[str] | frozenset[str] = frozenset()) -> None:
         """Aggiorna i pulsanti macro (macro modificate, avviate o terminate)."""
@@ -274,6 +288,7 @@ class PageCanvas(QWidget):
             base_dir=self.base_dir,
             pages=self.page_titles(),
             macros={m.id: m.name for m in self.project.macros},
+            recipes={r.id: r.name for r in self.project.recipes},
         )
         if dialog.exec() != PropertiesDialog.DialogCode.Accepted or dialog.result_spec is None:
             return False
@@ -555,7 +570,9 @@ class MainWindow(QMainWindow):
         self._rebuilding = False
         self.canvases: list[PageCanvas] = []
         self.macro_engine = MacroEngine(bus, registry, project, self.show_page, self,
-                                        open_popup=self.open_popup, close_popup=self.close_popup)
+                                        open_popup=self.open_popup, close_popup=self.close_popup,
+                                        recipe_action=lambda action, recipe, name: self.run_recipe(action, recipe, name,
+                                                                                                   interactive=False))
         self.macro_engine.started.connect(lambda _id, _src: self._refresh_macro_buttons())
         self.macro_engine.finished.connect(lambda _id, _ok, _err: self._refresh_macro_buttons())
         self.macro_engine.message.connect(self._show_macro_message)
@@ -640,6 +657,7 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         self.tags_action = self._add_action(edit_menu, "&Tag e connessioni…", QKeySequence("Ctrl+Shift+T"), self.open_tag_manager)
         self.macros_action = self._add_action(edit_menu, "&Macro…", QKeySequence("Ctrl+M"), self.open_macro_editor)
+        self.recipes_action = self._add_action(edit_menu, "R&icette…", QKeySequence("Ctrl+R"), self.open_recipe_editor)
         edit_menu.addSeparator()
         self.remote_action = self._add_action(edit_menu, "Gestione &remota…", QKeySequence(), self.open_remote_manager)
 
@@ -762,6 +780,7 @@ class MainWindow(QMainWindow):
         canvas.navigate.connect(self.show_page)
         canvas.macro_requested.connect(self.macro_engine.run)
         canvas.viewer_requested.connect(self.open_log_viewer)
+        canvas.recipe_requested.connect(lambda action, recipe: self.run_recipe(action, recipe))
         canvas.new_page_requested.connect(self.new_page)
         host = PageHost(canvas)
         index = len(self.canvases) if index is None else index
@@ -838,6 +857,7 @@ class MainWindow(QMainWindow):
             popup = PopupWindow(canvas, self)
             canvas.navigate.connect(self.show_page)
             canvas.viewer_requested.connect(self.open_log_viewer)
+            canvas.recipe_requested.connect(lambda action, recipe: self.run_recipe(action, recipe))
             canvas.macro_requested.connect(lambda macro_id, src, p=popup: self.macro_engine.run(macro_id, src, p.params, p))
             popup.closed.connect(self._popup_closed)
             self.popups[key] = popup
@@ -1050,6 +1070,8 @@ class MainWindow(QMainWindow):
             self.tags_action.setEnabled(self.edit_mode and self.tag_config is not None)
         if hasattr(self, "macros_action"):
             self.macros_action.setEnabled(self.edit_mode)
+        if hasattr(self, "recipes_action"):
+            self.recipes_action.setEnabled(self.edit_mode)
         if hasattr(self, "remote_action"):
             self.remote_action.setEnabled(self.edit_mode and self.tag_config is not None)
         if hasattr(self, "log_settings_action"):
@@ -1130,6 +1152,90 @@ class MainWindow(QMainWindow):
             self._mark_dirty()
             self._ensure_subscribed()   # tag nuovi usati dalle macro
         return True
+
+    # ---- ricette ---------------------------------------------------------------
+    @property
+    def recipe_store(self) -> RecipeStore:
+        """File delle ricette: cartella `ricette` accanto al progetto."""
+        return RecipeStore.for_project(self.project.path)
+
+    def open_recipe_editor(self) -> bool:
+        """Ricette del progetto (nome e tag); le modifiche valgono subito e si salvano con il progetto."""
+        if not self.edit_mode:
+            return False
+        dialog = RecipeEditorDialog(self.project, self.registry, self.recipe_store, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.result_recipes is None:
+            return False
+        before = [r.to_dict() for r in self.project.recipes]
+        self.project.recipes = dialog.result_recipes
+        if [r.to_dict() for r in self.project.recipes] != before:
+            for canvas in self.canvases + [p.canvas for p in self.popups.values()]:
+                canvas.refresh_recipes()
+            self._mark_dirty()
+            self._ensure_subscribed()   # i tag delle ricette devono avere un valore da salvare
+        return True
+
+    def run_recipe(self, action: str, recipe_id: str, name: str = "", *, interactive: bool = True) -> str | None:
+        """Salva ("save") o carica ("load") una ricetta. Senza `name` lo chiede all'operatore.
+
+        Restituisce "" se riuscita, il messaggio d'errore, oppure None se l'operatore ha annullato.
+        `interactive`: errori e avvisi in una finestra (pulsante) invece che solo nella barra di
+        stato (macro, che segnala da sé gli errori)."""
+        recipe = self.project.recipe(recipe_id)
+        if recipe is None:
+            return self._recipe_error(f"ricetta {recipe_id!r} inesistente", interactive)
+        store = self.recipe_store
+        if action == "save":
+            values, missing = collect_values(recipe, self.bus.last_value)
+            if not name:
+                dialog = SaveRecipeDialog(recipe, store, values, missing, self.registry, self)
+                if dialog.exec() != QDialog.DialogCode.Accepted:
+                    return None
+                name = dialog.chosen_name
+            if not values:
+                return self._recipe_error(f"ricetta «{recipe.name}»: nessun tag ha un valore valido da salvare", interactive)
+            try:
+                data = store.save(recipe, name, values)
+            except RecipeError as exc:
+                return self._recipe_error(str(exc), interactive)
+            logger.info("Ricetta {} salvata come «{}» ({} valori){}", recipe.id, data.name, len(values),
+                        f", senza valore: {', '.join(missing)}" if missing else "")
+            text = f"Ricetta «{data.name}» salvata ({len(values)} valori)"
+            if missing:
+                text += f" — senza valore valido: {', '.join(missing)}"
+            self.statusBar().showMessage(text, 8000)
+            return ""
+        if action != "load":
+            return self._recipe_error(f"azione {action!r} sconosciuta", interactive)
+        if not name:
+            loader = LoadRecipeDialog(recipe, store, self.registry, self.bus.last_value, self)
+            if loader.exec() != QDialog.DialogCode.Accepted or loader.chosen is None:
+                return None
+            data = loader.chosen
+        else:
+            try:
+                data = store.load(recipe, name)
+            except RecipeError as exc:
+                return self._recipe_error(str(exc), interactive)
+        writes, problems = prepare_writes(recipe, data, self.registry)
+        if not writes:
+            return self._recipe_error(f"ricetta «{data.name}»: nessun valore da scrivere\n" + "\n".join(problems), interactive)
+        for tag, value in writes:
+            self.bus.write(tag, value)
+        logger.info("Ricetta {} «{}» caricata: {} valori scritti{}", recipe.id, data.name, len(writes),
+                    f"; problemi: {'; '.join(problems)}" if problems else "")
+        self.statusBar().showMessage(f"Ricetta «{data.name}» caricata: {len(writes)} valori scritti"
+                                     + (f", {len(problems)} non scritti" if problems else ""), 8000)
+        if problems and interactive:
+            QMessageBox.warning(self, "Carica ricetta",
+                                f"Ricetta «{data.name}»: {len(writes)} valori scritti.\n\nNon scritti:\n• " + "\n• ".join(problems))
+        return ""
+
+    def _recipe_error(self, message: str, interactive: bool) -> str:
+        logger.warning("Ricetta: {}", message)
+        if interactive:
+            QMessageBox.critical(self, "Ricetta", message)
+        return message
 
     # ---- accesso remoto ------------------------------------------------------
     def open_remote_manager(self) -> bool:

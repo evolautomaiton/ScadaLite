@@ -27,6 +27,9 @@ Visibilità condizionata di un widget (tag Bool facoltativi):
 Macro (sequenze di comandi sui tag, vedi `macros.py`): elenco "macros" del progetto; una pagina
 le avvia con "on_open" / "on_close", l'oggetto macro_button a comando, una condizione come evento.
 
+Ricette (vedi `recipes.py`): elenco "recipes" del progetto, ognuna con i suoi tag; i valori si
+salvano con un nome e si reimpostano dal «Pulsante ricetta» o dai passi macro recipe_save / recipe_load.
+
 Finestra pop-up: pagina con "popup": true. Non compare fra le schede in esercizio: si apre sopra
 le altre (passo macro "popup", pulsante pagina o tocco), resta sopra l'HMI e si chiude con la
 X, con Esc o con il passo macro "close_popup". Nei tag e nei testi dei suoi oggetti i segnaposto
@@ -49,6 +52,7 @@ from scada_core.errors import ConfigError
 from scada_core.registry import TagRegistry
 
 from .macros import MacroSpec
+from .recipes import RecipeSpec
 from .params import is_param_ref, param_names, substitute
 
 FORMAT_VERSION = 1
@@ -258,6 +262,7 @@ class HmiProject:
     canvas: CanvasSpec = field(default_factory=CanvasSpec)
     path: Path | None = None
     macros: list[MacroSpec] = field(default_factory=list)
+    recipes: list[RecipeSpec] = field(default_factory=list)
 
     # ---- I/O ----------------------------------------------------------------
     @classmethod
@@ -321,7 +326,13 @@ class HmiProject:
             if any(m.id == macro.id for m in macros):
                 raise ConfigError(f"{source}: id macro duplicato {macro.id!r}")
             macros.append(macro)
-        return cls(name=str(data.get("name", "HMI")), pages=pages, canvas=canvas, macros=macros)
+        recipes: list[RecipeSpec] = []
+        for r_index, recipe_data in enumerate(data.get("recipes") or []):
+            recipe = RecipeSpec.from_dict(recipe_data, f"{source}: ricetta #{r_index + 1}")
+            if any(r.id == recipe.id for r in recipes):
+                raise ConfigError(f"{source}: id ricetta duplicato {recipe.id!r}")
+            recipes.append(recipe)
+        return cls(name=str(data.get("name", "HMI")), pages=pages, canvas=canvas, macros=macros, recipes=recipes)
 
     def to_dict(self) -> dict[str, Any]:
         data = {
@@ -338,6 +349,8 @@ class HmiProject:
         }
         if self.macros:
             data["macros"] = [m.to_dict() for m in self.macros]
+        if self.recipes:
+            data["recipes"] = [r.to_dict() for r in self.recipes]
         return data
 
     def save(self, path: str | Path | None = None) -> Path:
@@ -363,6 +376,14 @@ class HmiProject:
 
     def macro(self, macro_id: str | None) -> MacroSpec | None:
         return next((m for m in self.macros if m.id == macro_id), None)
+
+    def recipe(self, recipe_id: str | None) -> RecipeSpec | None:
+        return next((r for r in self.recipes if r.id == recipe_id), None)
+
+    def recipe_users(self, recipe_id: str) -> list[str]:
+        """Pulsanti e macro che usano la ricetta (per avvisare prima di eliminarla)."""
+        users = [f"pulsante {w.id}" for w in self.all_widgets() if w.type == "recipe_button" and w.props.get("recipe") == recipe_id]
+        return users + [f"macro {m.name}" for m in self.macros if recipe_id in m.used_recipes()]
 
     def macro_users(self, macro_id: str) -> list[str]:
         """Chi avvia la macro: pulsanti, pagine, altre macro (per avvisare prima di eliminarla)."""
@@ -398,6 +419,7 @@ class HmiProject:
         """Tag da seguire: quelli degli oggetti e delle macro, e quelli che le macro passano alle pop-up."""
         names = {name for w in self.all_widgets() for name in w.tag_refs()}
         names |= {name for m in self.macros for name in m.tag_refs()}
+        names |= {name for r in self.recipes for name in r.tags}      # valori da salvare nelle ricette
         for macro in self.macros:
             for page_id, params in macro.popup_calls():
                 names |= set(self.popup_tag_refs(page_id, params))
@@ -451,11 +473,14 @@ class HmiProject:
                     changed += 1
         for macro in self.macros:
             changed += macro.rename_tags(renames)
+        for recipe in self.recipes:
+            changed += recipe.rename_tags(renames)
         return changed
 
     def widgets_using(self, tag: str) -> list[str]:
         users = [w.id for w in self.all_widgets() if tag in w.tag_refs()]
         users += [f"macro {m.name}" for m in self.macros if tag in m.tag_refs()]
+        users += [f"ricetta {r.name}" for r in self.recipes if tag in r.tags]
         return users + [f"macro {m.name} (parametro pop-up)" for m in self.macros
                         if any(tag in params.values() for _page, params in m.popup_calls())]
 
@@ -477,6 +502,8 @@ class HmiProject:
                 problems.append(f"widget {widget.id}: pagina di destinazione {widget.props.get('page')!r} inesistente")
             if widget.type == "macro_button" and self.macro(widget.props.get("macro")) is None:
                 problems.append(f"widget {widget.id}: macro {widget.props.get('macro')!r} inesistente")
+            if widget.type == "recipe_button" and self.recipe(widget.props.get("recipe")) is None:
+                problems.append(f"widget {widget.id}: ricetta {widget.props.get('recipe')!r} inesistente")
             touch = widget.touch()
             if touch.get("macro") and self.macro(touch["macro"]) is None:
                 problems.append(f"widget {widget.id}: macro del tocco {touch['macro']!r} inesistente")
@@ -491,7 +518,7 @@ class HmiProject:
             if used and not page.popup:
                 problems.append(f"pagina {page.id}: usa i parametri {', '.join('{' + n + '}' for n in used)} ma non è una finestra pop-up")
         for macro in self.macros:
-            problems += macro.problems(registry, page_ids, macro_ids, self.popup_ids())
+            problems += macro.problems(registry, page_ids, macro_ids, self.popup_ids(), {r.id for r in self.recipes})
             for page_id, params in macro.popup_calls():
                 page = self.page(page_id)
                 if page is None or not page.popup:
@@ -502,4 +529,6 @@ class HmiProject:
                 for name in self.popup_tag_refs(page_id, params):
                     if not is_param_ref(name) and name not in registry:
                         problems.append(f"macro {macro.id}: pop-up {page_id}, tag {name!r} non presente nella tabella tag")
+        for recipe in self.recipes:
+            problems += recipe.problems(registry)
         return list(dict.fromkeys(problems))

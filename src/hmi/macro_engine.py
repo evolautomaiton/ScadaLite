@@ -189,6 +189,13 @@ class MacroRun:
                     raise MacroError(f"finestra pop-up {step.get('page')!r} inesistente")
             elif kind == "close_popup":
                 self.engine.close_popup(self.origin)
+            elif kind in ("recipe_save", "recipe_load"):
+                action = "save" if kind == "recipe_save" else "load"
+                outcome = self.engine.recipe_action(action, str(step.get("recipe") or ""), str(step.get("name") or ""))
+                if outcome is None:      # l'operatore ha annullato la scelta: la macro finisce qui
+                    raise _Stop()
+                if outcome:
+                    raise MacroError(outcome)
             elif kind == "message":
                 self.engine.message.emit(str(step.get("text") or ""), False)
             elif kind == "macro":
@@ -241,9 +248,12 @@ class MacroEngine(QObject):
         *,
         open_popup: Callable[[str, dict[str, Any], str], bool] | None = None,
         close_popup: Callable[[Any], None] | None = None,
+        recipe_action: Callable[[str, str, str], str | None] | None = None,
     ) -> None:
         """`open_popup(pagina, parametri, origine)` apre una finestra pop-up; `close_popup(pop-up)`
-        chiude quella da cui è partita la macro (None = tutte)."""
+        chiude quella da cui è partita la macro (None = tutte); `recipe_action(azione, ricetta, nome)`
+        salva ("save") o carica ("load") una ricetta e restituisce "" se riuscita, il messaggio
+        d'errore, oppure None se l'operatore ha annullato."""
         super().__init__(parent)
         self.bus = bus
         self.registry = registry
@@ -251,6 +261,7 @@ class MacroEngine(QObject):
         self.navigate = navigate
         self.open_popup = open_popup or (lambda _page, _params, _source: False)
         self.close_popup = close_popup or (lambda _origin: None)
+        self.recipe_action = recipe_action or (lambda _action, _recipe, _name: "ricette non disponibili")
         self.active = True                 # eventi e pagine: solo in esercizio
         self.runs: dict[str, MacroRun] = {}
         self._trigger_state: dict[str, bool | None] = {}

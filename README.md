@@ -48,7 +48,7 @@ src/
   tag_logger/          politiche periodic/on_change, coda a lotti, MariaDBStore, migrazioni
   web_remote/          accesso remoto: servizio HTTPS (aiohttp), utenti/TOTP/sessioni, client web (PWA)
   hmi/                 TagBus, SourceBridge, finestra, editor, editor dei tag, allarmi, trend, immagini, macro (modello, motore, editor)
-    widgets/           button, led, numeric_display, numeric_input, bar_gauge, gauge, text, image, multistate, shapes (rect, ellipse, polygon, line), trend, page_button, macro_button
+    widgets/           button, led, numeric_display, numeric_input, bar_gauge, gauge, text, image, multistate, shapes (rect, ellipse, polygon, line), trend, page_button, macro_button, recipe_button, viewer_button
 tests/                 pytest (core, OPC UA end-to-end, logger, HMI offscreen)
   fixtures/            copia fissa della configurazione d'esempio usata dai test
 ```
@@ -415,6 +415,8 @@ Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico 
 | **Pulsante pagina** | apre la pagina scelta (elenco delle pagine del progetto). Testo vuoto = titolo della pagina; sulla sua stessa pagina di destinazione prende il "colore pagina attiva", così una barra di navigazione copiata su ogni pagina indica dove ci si trova. |
 | **Gauge** | strumento analogico a lancetta, ad arco di riempimento o entrambi. Si impostano minimo e massimo, intervallo delle tacche di misura (numerate) e di divisione, decimali della scala, ampiezza dell'arco (270° classico, 240° tachimetro, 180° semicerchio, 90° quadrante) e rotazione, fasce colorate (`2400-2700 #f1c40f; 2700-3000 #e74c3c`), colori. *Indicatori aggiuntivi*: setpoint, limiti consigliati… da un tag o con valore fisso, ognuno con etichetta (in legenda col suo valore), colore e forma (triangolo sulla scala, lancetta sottile, tacca lunga, pallino). Fuori scala la lancetta si ferma all'estremo. |
 | **Pulsante macro** | esegue una macro del progetto (vedi sotto), chiedendo la conferma impostata nella macro; mentre la macro è in corso prende il "colore in esecuzione" e ignora altri click. Un tag Bool facoltativo lo colora quando vale TRUE (es. lo stato che la macro comanda). |
+| **Pulsante ricetta** | salva con un nome i valori attuali dei tag di una ricetta (*Salva*), oppure ne sceglie una salvata, mostra il confronto con i valori attuali e la scrive nei tag (*Carica*). Vedi **Ricette** più sotto. |
+| **Pulsante log / storico** | apre la finestra *Log e storico* sulla scheda scelta; con un tag e la scheda storico mostra subito i dati registrati di quel tag. |
 | **Multistato** | un tag numerico (Int, Word, DInt, Bool…) mostrato come uno degli stati programmati: per ogni stato valore, testo, colore di fondo, colore testo, colore bordo, immagine di fondo e lampeggio. Uno stato può valere per *tutti gli altri valori* (es. `Stato {value}?`). Nell'editor: *Aggiungi*, *Duplica* (copia lo stato selezionato con il valore successivo), *Copia su tutti* (porta aspetto, o aspetto e testo, dello stato selezionato su tutti gli altri, da ritoccare poi uno per uno). |
 | **Trend** | una o più serie (tag e colore), intervallo scelto dall'operatore (1 min … 24 h), cursore con ora e valori sotto il mouse, linee interrotte quando la qualità non è GOOD, tag booleani a gradino. |
 
@@ -450,6 +452,7 @@ conferma, evento e passi, con i tag scelti dall'elenco del progetto. Passi dispo
 valore* (un valore o il valore di un altro tag), *Inverti* (Bool), *Somma al valore*, *Impulso*
 (TRUE, attesa, FALSE), *Attendi* (ms), *Attendi condizione* (con tempo massimo), *Se… allora…
 altrimenti*, *Apri pagina*, *Apri finestra pop-up* (con i parametri), *Chiudi finestra pop-up*,
+*Salva ricetta*, *Carica ricetta* (con un nome fisso, o vuoto per farlo scegliere all'operatore),
 *Messaggio* (barra di stato), *Esegui macro*, *Termina macro*. Le
 condizioni confrontano un tag con un valore o con un altro tag (= ≠ < ≤ > ≥) e uniscono più
 confronti con E (tutte vere) oppure O (almeno una). Una macro si avvia:
@@ -464,6 +467,25 @@ macro già in corso non riparte. Un errore (tag non scrivibile, valore non valid
 la ferma e compare nella barra di stato; i passi già eseguiti restano eseguiti. Interrotta durante
 un impulso (chiusura dell'HMI), il tag viene comunque riportato a FALSE. Nel JSON le macro stanno
 in `macros` (formato descritto in `src/hmi/macros.py`), le macro di pagina in `on_open`/`on_close`.
+
+**Ricette.** Una ricetta è un insieme di tag i cui valori si salvano con un nome (es. il formato
+«Vasetto 250 g») e si reimpostano in seguito. *Modifica → Ricette…* (Ctrl+R, in modalità modifica)
+crea le ricette e sceglie i tag dall'elenco della tabella tag, con filtro e selezione dei tag
+visibili; si possono includere anche tag di sola lettura, salvati come riferimento ma non riscritti.
+In esercizio:
+- **Salva** (pulsante ricetta con azione *save*): mostra i valori attuali e chiede il nome; un nome
+  già esistente si sovrascrive dopo conferma. I tag senza un valore valido non vengono salvati.
+- **Carica** (azione *load*): elenca le ricette salvate dalla più recente, confronta valori salvati
+  e attuali (in arancione quelli diversi) e, dopo la conferma, li scrive nei tag. Ogni valore è
+  controllato sul tipo del tag; quelli non validi, mancanti o non scrivibili vengono segnalati e
+  lasciati com'erano. Dalla stessa finestra si elimina una ricetta salvata.
+- Dalle **macro**: passi *Salva ricetta* / *Carica ricetta* con un nome fisso (es. una ricetta di
+  sicurezza caricata da un evento) o vuoto, per far scegliere l'operatore (se annulla, la macro
+  finisce lì senza errore).
+
+I valori stanno in file JSON leggibili, uno per nome, in `config/ricette/<id ricetta>/<nome>.json`:
+si copiano tra impianti o si salvano insieme al progetto. Le ricette (nome e tag) stanno nel
+progetto alla chiave `recipes` (formato in `src/hmi/recipes.py`).
 
 **Finestre pop-up parametriche.** Una pop-up è una pagina piccola che si apre sopra le altre e resta
 sopra l'HMI (non sopra le altre applicazioni; si riduce a icona insieme all'HMI). Si chiude con la X, con Esc o con il passo macro *Chiudi finestra pop-up*. Serve a

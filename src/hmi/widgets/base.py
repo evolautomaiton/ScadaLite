@@ -42,7 +42,7 @@ class PropDef:
 
     kind: str | text (più righe) | int | float | bool | color | choice | font | file (immagine)
           | series (elenco di tag con colore) | literal (valore JSON/YAML: true, 12, "testo")
-          | page (id di una pagina del progetto)
+          | page (id di una pagina del progetto) | macro (id di una macro) | recipe (id di una ricetta)
     default: valore applicato dal widget quando la chiave manca; None = calcolato (es. dal tag).
     """
 
