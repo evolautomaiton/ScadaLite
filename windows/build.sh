@@ -13,7 +13,7 @@
 # Oltre al pacchetto completo crea DESTINAZIONE-aggiornamento (e il suo .zip): lo stesso senza
 # config\ e senza l'installer di Python, da copiare sopra un'installazione esistente senza
 # toccarne progetto, impostazioni e ricette (istruzioni in AGGIORNAMENTO.txt).
-# Contenuto: installa.bat, scada.bat, disinstalla.bat, LEGGIMI.txt, MANUALE_ACCESSO_REMOTO.txt, LICENZA.txt, EULA.txt,
+# Contenuto: installa.bat, scada.bat, disinstalla.bat, LEGGIMI.txt, MANUALE_UTENTE.pdf, MANUALE_ACCESSO_REMOTO.txt, LICENZA.txt, EULA.txt,
 # licenze\, tools\, config\ (senza credenziali, utenti remoti e certificati), sql\,
 # pacchetti\ (scada-lite + dipendenze per Windows 64 bit, Python 3.12), python\ (installer).
 
@@ -76,6 +76,12 @@ done
 to_windows "$HERE/LEGGIMI.txt" "$OUT/LEGGIMI.txt" bom
 to_windows "$ROOT/docs/Manuale_accesso_remoto.md" "$OUT/MANUALE_ACCESSO_REMOTO.txt" bom
 to_windows "$ROOT/src/hmi/legal/licenza.txt" "$OUT/LICENZA.txt" bom
+echo "== manuale utente (PDF)"
+if "$PY" "$ROOT/docs/manuale/genera_manuale.py" --pdf "$OUT/MANUALE_UTENTE.pdf" >/dev/null; then
+    echo "   MANUALE_UTENTE.pdf ($(du -h "$OUT/MANUALE_UTENTE.pdf" | cut -f1))"
+else   # senza Chrome/Chromium o senza il pacchetto markdown il pacchetto si crea lo stesso
+    echo "   manuale NON generato: servono Chrome o Chromium e il pacchetto markdown (pip install markdown)" >&2
+fi
 to_windows "$ROOT/src/hmi/legal/eula.txt" "$OUT/EULA.txt" bom
 mkdir -p "$OUT/licenze"   # licenze GNU delle librerie di terze parti (Qt/PySide6, asyncua, python-can)
 to_windows "$ROOT/src/hmi/legal/lgpl-3.0.txt" "$OUT/licenze/LGPL-3.0.txt"

@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 300" font-family="DejaVu Sans, Arial, sans-serif" font-size="13">
+  <style>.box{fill:#eef3f8;stroke:#34495e;stroke-width:1.5}.t{font-weight:bold;fill:#1f2d3a}.s{fill:#566573;font-size:11.5px}.h{stroke:#e67e22;stroke-width:2.6;fill:none}.l{stroke:#2471a3;stroke-width:2.6;fill:none}.g{stroke:#566573;stroke-width:2;fill:none;stroke-dasharray:7 4}.r{fill:#fdebd0;stroke:#a04000;stroke-width:1.4}</style>
+  <text x="15" y="28" class="t">Bus CAN (CAN, CANopen, J1939)</text>
+  <text x="15" y="47" class="s">Una sola linea con due terminazioni da 120 Ω agli estremi (resistenza tra CAN_H e CAN_L a bus spento: circa 60 Ω).</text>
+  <!-- PC + adapter -->
+  <rect x="15" y="110" width="95" height="60" rx="6" class="box"/><text x="62" y="137" text-anchor="middle" class="t">PC</text><text x="62" y="155" text-anchor="middle" class="s">USB</text>
+  <path d="M110 140 H135" stroke="#34495e" stroke-width="3"/>
+  <rect x="135" y="100" width="115" height="80" rx="6" fill="#fef5e7" stroke="#a04000" stroke-width="1.5"/><text x="192" y="126" text-anchor="middle" class="t">Adattatore</text><text x="192" y="143" text-anchor="middle" class="s">CAN-USB</text><text x="192" y="159" text-anchor="middle" class="s">(PCAN, Kvaser…)</text>
+  <path d="M250 112 H270 V95 M250 140 H270 V145 M250 165 H262 V200" stroke="#34495e" stroke-width="1"/>
+  <text x="256" y="195" class="s" text-anchor="end" font-size="10">DB9</text>
+  <!-- bus -->
+  <rect x="280" y="95" width="18" height="50" class="r"/><text x="289" y="86" text-anchor="end" class="s">120 Ω</text>
+  <path class="h" d="M270 95 H760"/><path class="l" d="M270 145 H760"/><path class="g" d="M262 200 H700"/>
+  <path d="M289 95 V105 M289 135 V145" stroke="#a04000" stroke-width="1.4"/>
+  <text x="310" y="88" class="s" fill="#ca6f1e">CAN_H</text><text x="310" y="162" class="s" fill="#2471a3">CAN_L</text><text x="310" y="217" class="s">CAN_GND</text>
+  <g><rect x="380" y="232" width="110" height="56" rx="6" class="box"/><text x="435" y="256" text-anchor="middle" class="t">Nodo 2</text><text x="435" y="274" text-anchor="middle" class="s">azionamento</text></g>
+  <g><rect x="520" y="232" width="110" height="56" rx="6" class="box"/><text x="575" y="256" text-anchor="middle" class="t">Nodo 5</text><text x="575" y="274" text-anchor="middle" class="s">I/O remoto</text></g>
+  <g><rect x="650" y="232" width="110" height="56" rx="6" class="box"/><text x="705" y="256" text-anchor="middle" class="t">Nodo 10</text><text x="705" y="274" text-anchor="middle" class="s">ultimo nodo</text></g>
+  <path d="M415 95 V232 M575 95 V232 M720 95 V232" class="h" stroke-width="2"/>
+  <path d="M430 145 V232 M590 145 V232 M735 145 V232" class="l" stroke-width="2"/>
+  <path d="M450 200 V232 M610 200 V232 M750 200 V232" class="g" stroke-width="1.6"/>
+  <circle cx="415" cy="95" r="3.5" fill="#e67e22"/><circle cx="575" cy="95" r="3.5" fill="#e67e22"/><circle cx="720" cy="95" r="3.5" fill="#e67e22"/>
+  <circle cx="430" cy="145" r="3.5" fill="#2471a3"/><circle cx="590" cy="145" r="3.5" fill="#2471a3"/><circle cx="735" cy="145" r="3.5" fill="#2471a3"/>
+  <rect x="742" y="95" width="18" height="50" class="r"/><text x="751" y="86" text-anchor="middle" class="s">120 Ω</text>
+</svg>

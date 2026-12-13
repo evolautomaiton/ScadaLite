@@ -599,8 +599,9 @@ def decode_n2k_ais(pgn: int, payload: bytes) -> tuple[int, str, dict[str, Any]] 
         return mmsi, "B", {**_n2k_position(payload, 5), **_n2k_motion(payload, 14, 16, 21)}
     if pgn == 129041 and len(payload) >= 13:
         values = _n2k_position(payload, 5)
-        if len(payload) >= 34:
-            values["name"] = _n2k_text(payload[14:34])
+        if len(payload) >= 28 and payload[26] >= 2:      # nome: stringa a lunghezza variabile (lunghezza, codifica, testo)
+            raw = payload[28:26 + payload[26]]
+            values["name"] = (raw.decode("utf-16-le", "replace") if payload[27] == 0 else _n2k_text(raw)) or None
         return mmsi, "AtoN", values
     if pgn == 129794 and len(payload) >= 73:
         imo = _n2k_int(payload, 5, 4, False)
@@ -616,3 +617,96 @@ def decode_n2k_ais(pgn: int, payload: bytes) -> tuple[int, str, dict[str, Any]] 
         return mmsi, "B", {"ship_type": payload[5], "callsign": _n2k_text(payload[13:20]), **_n2k_size(payload, 20, 22)}
     return None
 
+
+
+# ---- codifica (simulazione e prove) ------------------------------------------------------------------
+def _bits(value: int, length: int) -> str:
+    return format(value & ((1 << length) - 1), f"0{length}b")
+
+
+def _text_bits(text: str | None, chars: int) -> str:
+    out = []
+    for ch in (text or "").upper()[:chars].ljust(chars, "@"):
+        code = ord(ch)
+        value = code - 64 if 64 <= code < 96 else code if 32 <= code < 64 else 0
+        out.append(_bits(value, 6))
+    return "".join(out)
+
+
+def _lonlat_bits(lat: float | None, lon: float | None) -> str:
+    return _bits(round((181 if lon is None else lon) * 600000), 28) + _bits(round((91 if lat is None else lat) * 600000), 27)
+
+
+def _motion_bits(sog: float | None, cog: float | None) -> tuple[str, str]:
+    return _bits(1023 if sog is None else round(sog * 10), 10), _bits(3600 if cog is None else round(cog * 10) % 3600, 12)
+
+
+def _dims_bits(length: float | None, beam: float | None) -> str:
+    bow = round((length or 0) * 0.6)
+    port = round((beam or 0) / 2)
+    return _bits(bow, 9) + _bits(round(length or 0) - bow, 9) + _bits(port, 6) + _bits(round(beam or 0) - port, 6)
+
+
+def encode_position_a(mmsi: int, lat: float | None, lon: float | None, sog: float | None, cog: float | None,
+                      heading: float | None = None, status: int = 0, rot: float | None = 0.0) -> str:
+    """Messaggio AIS tipo 1 (posizione classe A), come stringa di bit."""
+    sog_bits, cog_bits = _motion_bits(sog, cog)
+    rot_raw = -128 if rot is None else int(math.copysign(min(126, round(4.733 * math.sqrt(abs(rot)))), rot))
+    return ("".join((_bits(1, 6), _bits(0, 2), _bits(mmsi, 30), _bits(status, 4), _bits(rot_raw, 8), sog_bits, "1"))
+            + _lonlat_bits(lat, lon) + cog_bits + _bits(511 if heading is None else round(heading) % 360, 9)
+            + _bits(60, 6) + _bits(0, 25))
+
+
+def encode_position_b(mmsi: int, lat: float | None, lon: float | None, sog: float | None, cog: float | None,
+                      heading: float | None = None) -> str:
+    """Messaggio AIS tipo 18 (posizione classe B)."""
+    sog_bits, cog_bits = _motion_bits(sog, cog)
+    return ("".join((_bits(18, 6), _bits(0, 2), _bits(mmsi, 30), _bits(0, 8), sog_bits, "1")) + _lonlat_bits(lat, lon)
+            + cog_bits + _bits(511 if heading is None else round(heading) % 360, 9) + _bits(60, 6) + _bits(0, 28))
+
+
+def encode_static_a(mmsi: int, name: str, callsign: str = "", ship_type: int = 0, length: float | None = None,
+                    beam: float | None = None, draught: float | None = None, destination: str = "", imo: int = 0) -> str:
+    """Messaggio AIS tipo 5 (dati statici e di viaggio, 424 bit)."""
+    return ("".join((_bits(5, 6), _bits(0, 2), _bits(mmsi, 30), _bits(0, 2), _bits(imo, 30), _text_bits(callsign, 7),
+                     _text_bits(name, 20), _bits(ship_type, 8), _dims_bits(length, beam), _bits(1, 4), _bits(0, 20),
+                     _bits(round((draught or 0) * 10), 8), _text_bits(destination, 20), "0", "0")))
+
+
+def encode_static_b(mmsi: int, part: int, name: str = "", ship_type: int = 0, callsign: str = "",
+                    length: float | None = None, beam: float | None = None) -> str:
+    """Messaggio AIS tipo 24, parte A (nome) o B (tipo, nominativo, dimensioni)."""
+    head = _bits(24, 6) + _bits(0, 2) + _bits(mmsi, 30) + _bits(part, 2)
+    if part == 0:
+        return head + _text_bits(name, 20)
+    return head + _bits(ship_type, 8) + _bits(0, 42) + _text_bits(callsign, 7) + _dims_bits(length, beam) + _bits(0, 6)
+
+
+def encode_aton(mmsi: int, name: str, lat: float, lon: float, aid_type: int = 1) -> str:
+    """Messaggio AIS tipo 21 (ausilio alla navigazione)."""
+    return (_bits(21, 6) + _bits(0, 2) + _bits(mmsi, 30) + _bits(aid_type, 5) + _text_bits(name, 20) + "1"
+            + _lonlat_bits(lat, lon) + _dims_bits(0, 0) + _bits(1, 4) + _bits(60, 6) + _bits(0, 8) + _bits(0, 4))
+
+
+def encode_base_station(mmsi: int, lat: float, lon: float) -> str:
+    """Messaggio AIS tipo 4 (stazione base)."""
+    return (_bits(4, 6) + _bits(0, 2) + _bits(mmsi, 30) + _bits(0, 40) + "1" + _lonlat_bits(lat, lon)
+            + _bits(1, 4) + _bits(0, 29))
+
+
+def nmea_sentences(bits: str, own: bool = False, channel: str = "A", sequence: int = 0, max_chars: int = 60) -> list[str]:
+    """Frasi !AIVDM (o !AIVDO) per un messaggio AIS, divise in più parti se lungo."""
+    fill = -len(bits) % 6
+    bits += "0" * fill
+    payload = "".join(chr(v + 48 if v < 40 else v + 56) for v in (int(bits[i:i + 6], 2) for i in range(0, len(bits), 6)))
+    parts = [payload[i:i + max_chars] for i in range(0, len(payload), max_chars)]
+    kind = "VDO" if own else "VDM"
+    lines = []
+    for number, part in enumerate(parts, start=1):
+        seq = str(sequence % 10) if len(parts) > 1 else ""
+        body = f"AI{kind},{len(parts)},{number},{seq},{channel},{part},{fill if number == len(parts) else 0}"
+        checksum = 0
+        for ch in body:
+            checksum ^= ord(ch)
+        lines.append(f"!{body}*{checksum:02X}")
+    return lines

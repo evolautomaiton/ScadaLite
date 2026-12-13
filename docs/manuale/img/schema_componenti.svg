@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 330" font-family="DejaVu Sans, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#34495e"/></marker>
+  </defs>
+  <style>.box{fill:#eef3f8;stroke:#34495e;stroke-width:1.5}.pc{fill:#fdfefe;stroke:#7f8c8d;stroke-width:1.2;stroke-dasharray:6 4}.t{font-weight:bold;fill:#1f2d3a}.s{fill:#566573;font-size:11.5px}.l{stroke:#34495e;stroke-width:1.6;fill:none;marker-end:url(#a)}.l2{stroke:#34495e;stroke-width:1.6;fill:none;marker-end:url(#a);marker-start:url(#a)}</style>
+  <!-- campo -->
+  <rect x="20" y="40" width="150" height="250" rx="8" fill="#f4f6f7" stroke="#95a5a6"/>
+  <text x="95" y="30" text-anchor="middle" class="t">Campo</text>
+  <g><rect x="35" y="55" width="120" height="44" rx="5" class="box"/><text x="95" y="75" text-anchor="middle" class="t">PLC</text><text x="95" y="91" text-anchor="middle" class="s">S7, Rockwell, Omron</text></g>
+  <g><rect x="35" y="112" width="120" height="44" rx="5" class="box"/><text x="95" y="132" text-anchor="middle" class="t">Strumenti</text><text x="95" y="148" text-anchor="middle" class="s">Modbus, CAN</text></g>
+  <g><rect x="35" y="169" width="120" height="44" rx="5" class="box"/><text x="95" y="189" text-anchor="middle" class="t">Rete di bordo</text><text x="95" y="205" text-anchor="middle" class="s">NMEA 0183 / 2000</text></g>
+  <g><rect x="35" y="226" width="120" height="44" rx="5" class="box"/><text x="95" y="246" text-anchor="middle" class="t">PLC simulato</text><text x="95" y="262" text-anchor="middle" class="s">DEMO</text></g>
+  <!-- PC -->
+  <rect x="235" y="40" width="300" height="250" rx="10" class="pc"/>
+  <text x="385" y="30" text-anchor="middle" class="t">PC SCADA</text>
+  <g><rect x="255" y="60" width="120" height="58" rx="6" class="box"/><text x="315" y="85" text-anchor="middle" class="t">HMI</text><text x="315" y="103" text-anchor="middle" class="s">pagine, comandi</text></g>
+  <g><rect x="255" y="140" width="120" height="58" rx="6" class="box"/><text x="315" y="165" text-anchor="middle" class="t">Daemon</text><text x="315" y="183" text-anchor="middle" class="s">acquisizione</text></g>
+  <g><rect x="395" y="140" width="120" height="58" rx="6" class="box"/><text x="455" y="165" text-anchor="middle" class="t">Logger</text><text x="455" y="183" text-anchor="middle" class="s">registrazione</text></g>
+  <g><rect x="255" y="220" width="120" height="58" rx="6" class="box"/><text x="315" y="245" text-anchor="middle" class="t">Accesso remoto</text><text x="315" y="263" text-anchor="middle" class="s">HTTPS :8443</text></g>
+  <path class="l" d="M375 169 H393"/>
+  <rect x="395" y="60" width="120" height="58" rx="6" fill="#fef9e7" stroke="#b7950b" stroke-width="1.3"/><text x="455" y="85" text-anchor="middle" class="t">config\</text><text x="455" y="103" text-anchor="middle" class="s">tag, connessioni, pagine</text>
+  <!-- frecce campo -->
+  <path class="l2" d="M172 120 C 205 120, 215 89, 253 89"/>
+  <path class="l2" d="M172 165 H253"/>
+  <path class="l2" d="M172 200 C 205 200, 215 249, 253 249"/>
+  <!-- DB -->
+  <g><path d="M600 150 a45 12 0 0 0 90 0 v50 a45 12 0 0 1 -90 0z" fill="#eef3f8" stroke="#34495e" stroke-width="1.5"/><ellipse cx="645" cy="150" rx="45" ry="12" fill="#dfe9f5" stroke="#34495e" stroke-width="1.5"/><text x="645" y="185" text-anchor="middle" class="t">MariaDB</text><text x="645" y="201" text-anchor="middle" class="s">storico</text></g>
+  <path class="l" d="M517 169 H598"/>
+  <path class="l" d="M600 120 C 560 100, 540 95, 518 92" stroke-dasharray="5 4"/>
+  <text x="560" y="95" class="s">trend</text>
+  <!-- remoto -->
+  <g><rect x="600" y="235" width="140" height="50" rx="8" class="box"/><text x="670" y="256" text-anchor="middle" class="t">Browser, telefono</text><text x="670" y="273" text-anchor="middle" class="s">rete locale o VPN</text></g>
+  <path class="l" d="M598 255 H377"/>
+</svg>

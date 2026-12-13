@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 360" font-family="DejaVu Sans, Arial, sans-serif" font-size="13">
+  <style>.box{fill:#eef3f8;stroke:#34495e;stroke-width:1.5}.t{font-weight:bold;fill:#1f2d3a}.s{fill:#566573;font-size:11.5px}.eth{stroke:#2471a3;stroke-width:3;fill:none}.off{stroke:#7d3c98;stroke-width:3;fill:none}</style>
+  <!-- PC -->
+  <rect x="300" y="20" width="180" height="70" rx="8" class="box"/>
+  <text x="390" y="45" text-anchor="middle" class="t">PC SCADA</text>
+  <text x="390" y="63" text-anchor="middle" class="s">LAN 1: 192.168.0.10</text>
+  <text x="390" y="79" text-anchor="middle" class="s">LAN 2: 10.0.5.20</text>
+  <!-- switch -->
+  <rect x="200" y="150" width="380" height="36" rx="5" fill="#d6eaf8" stroke="#2471a3" stroke-width="1.5"/>
+  <text x="390" y="173" text-anchor="middle" class="t">Switch rete PLC (192.168.0.x)</text>
+  <path class="eth" d="M360 90 V150"/>
+  <!-- devices -->
+  <g><rect x="20" y="250" width="140" height="72" rx="6" class="box"/><text x="90" y="272" text-anchor="middle" class="t">S7-1500</text><text x="90" y="289" text-anchor="middle" class="s">192.168.0.1</text><text x="90" y="305" text-anchor="middle" class="s">OPC UA, TCP 4840</text></g>
+  <g><rect x="175" y="250" width="140" height="72" rx="6" class="box"/><text x="245" y="272" text-anchor="middle" class="t">CompactLogix</text><text x="245" y="289" text-anchor="middle" class="s">192.168.0.2</text><text x="245" y="305" text-anchor="middle" class="s">EtherNet/IP, TCP 44818</text></g>
+  <g><rect x="330" y="250" width="140" height="72" rx="6" class="box"/><text x="400" y="272" text-anchor="middle" class="t">Omron CJ2M</text><text x="400" y="289" text-anchor="middle" class="s">192.168.0.3</text><text x="400" y="305" text-anchor="middle" class="s">FINS, UDP 9600</text></g>
+  <g><rect x="485" y="250" width="140" height="72" rx="6" class="box"/><text x="555" y="272" text-anchor="middle" class="t">Inverter, strumenti</text><text x="555" y="289" text-anchor="middle" class="s">192.168.0.50</text><text x="555" y="305" text-anchor="middle" class="s">Modbus TCP 502</text></g>
+  <g><rect x="640" y="250" width="125" height="72" rx="6" class="box"/><text x="702" y="272" text-anchor="middle" class="t">Gateway</text><text x="702" y="289" text-anchor="middle" class="s">192.168.0.60</text><text x="702" y="305" text-anchor="middle" class="s">RTU su TCP 4001</text></g>
+  <path class="eth" d="M90 250 V215 H702 V250 M245 250 V215 M400 250 V215 M555 250 V215 M390 186 V215"/>
+  <path d="M702 322 v20" stroke="#ca6f1e" stroke-width="3"/><text x="712" y="346" class="s" fill="#ca6f1e">RS-485</text>
+  <!-- office -->
+  <path class="off" d="M480 55 H600"/>
+  <rect x="600" y="30" width="165" height="54" rx="6" fill="#f4ecf7" stroke="#7d3c98" stroke-width="1.5"/>
+  <text x="682" y="52" text-anchor="middle" class="t">Rete ufficio / VPN</text>
+  <text x="682" y="70" text-anchor="middle" class="s">MariaDB, accesso remoto</text>
+  <text x="20" y="40" class="s">Due schede di rete:</text>
+  <text x="20" y="56" class="s">i PLC restano separati</text>
+  <text x="20" y="72" class="s">dalla rete aziendale.</text>
+</svg>

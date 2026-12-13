@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 300" font-family="DejaVu Sans, Arial, sans-serif" font-size="13">
+  <style>.box{fill:#eef3f8;stroke:#34495e;stroke-width:1.5}.t{font-weight:bold;fill:#1f2d3a}.s{fill:#566573;font-size:11.5px}.a{stroke:#e67e22;stroke-width:2.6;fill:none}.b{stroke:#2471a3;stroke-width:2.6;fill:none}.g{stroke:#566573;stroke-width:2;fill:none;stroke-dasharray:7 4}.r{fill:#fdebd0;stroke:#a04000;stroke-width:1.4}</style>
+  <!-- PC + adapter -->
+  <rect x="15" y="95" width="105" height="70" rx="6" class="box"/><text x="67" y="125" text-anchor="middle" class="t">PC</text><text x="67" y="143" text-anchor="middle" class="s">COM3 / ttyUSB0</text>
+  <path d="M120 130 H150" stroke="#34495e" stroke-width="3"/><text x="135" y="122" text-anchor="middle" class="s">USB</text>
+  <rect x="150" y="90" width="110" height="80" rx="6" fill="#fef5e7" stroke="#a04000" stroke-width="1.5"/><text x="205" y="117" text-anchor="middle" class="t">Adattatore</text><text x="205" y="134" text-anchor="middle" class="s">USB-RS485</text><text x="205" y="150" text-anchor="middle" class="s">(isolato)</text>
+  <!-- terminator left -->
+  <rect x="270" y="105" width="18" height="50" class="r"/><text x="279" y="95" text-anchor="end" class="s">120 Ω</text>
+  <!-- bus lines -->
+  <path class="a" d="M260 105 H760"/><path class="b" d="M260 155 H760"/><path class="g" d="M260 205 H700"/>
+  <path d="M288 105 V115 M288 145 V155" stroke="#a04000" stroke-width="1.4"/>
+  <text x="300" y="98" class="s" fill="#ca6f1e">A (D+ / Data+)</text><text x="300" y="172" class="s" fill="#2471a3">B (D− / Data−)</text><text x="300" y="222" class="s">GND / comune</text>
+  <!-- devices -->
+  <g><rect x="380" y="230" width="110" height="56" rx="6" class="box"/><text x="435" y="254" text-anchor="middle" class="t">Dispositivo 1</text><text x="435" y="272" text-anchor="middle" class="s">Unit ID 1</text></g>
+  <g><rect x="520" y="230" width="110" height="56" rx="6" class="box"/><text x="575" y="254" text-anchor="middle" class="t">Dispositivo 2</text><text x="575" y="272" text-anchor="middle" class="s">Unit ID 2</text></g>
+  <g><rect x="650" y="230" width="110" height="56" rx="6" class="box"/><text x="705" y="254" text-anchor="middle" class="t">Dispositivo 3</text><text x="705" y="272" text-anchor="middle" class="s">Unit ID 3 (ultimo)</text></g>
+  <path d="M415 105 V230 M575 105 V230 M720 105 V230" class="a" stroke-width="2"/>
+  <path d="M430 155 V230 M590 155 V230 M735 155 V230" class="b" stroke-width="2"/>
+  <path d="M450 205 V230 M610 205 V230 M750 205 V230" class="g" stroke-width="1.6"/>
+  <circle cx="415" cy="105" r="3.5" fill="#e67e22"/><circle cx="575" cy="105" r="3.5" fill="#e67e22"/><circle cx="720" cy="105" r="3.5" fill="#e67e22"/>
+  <circle cx="430" cy="155" r="3.5" fill="#2471a3"/><circle cx="590" cy="155" r="3.5" fill="#2471a3"/><circle cx="735" cy="155" r="3.5" fill="#2471a3"/>
+  <!-- terminator right -->
+  <rect x="742" y="105" width="18" height="50" class="r"/><text x="751" y="95" text-anchor="middle" class="s">120 Ω</text>
+  <text x="15" y="30" class="t">Linea RS-485 a 2 fili + comune</text>
+  <text x="15" y="50" class="s">Collegamento «a catena» (un dispositivo dopo l'altro, senza diramazioni lunghe),</text>
+  <text x="15" y="66" class="s">doppino intrecciato schermato, terminazione da 120 Ω solo ai due estremi.</text>
+</svg>

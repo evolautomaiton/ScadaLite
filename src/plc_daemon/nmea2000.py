@@ -28,6 +28,7 @@ import asyncio
 import datetime as dt
 import math
 import re
+import struct
 import time
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
@@ -355,7 +356,108 @@ def decode_field(pgn: Pgn, name: str, payload: bytes) -> Any:
         value = int(value)
     if keep_ms:
         return round(value, 3)
-    return convert(value, item.conv)
+    value = convert(value, item.conv)
+    return round(value, 6) if isinstance(value, float) else value
+
+
+# ---- codifica (simulazione e prove) -------------------------------------------------------------------
+def unconvert(value: Any, conv: str) -> float:
+    """Inverso di `convert`: dall'unità mostrata a quella del bus."""
+    if conv in ("deg", "deg360"):
+        return math.radians(float(value))
+    if conv == "kn":
+        return float(value) * 1852 / 3600
+    if conv == "C":
+        return float(value) + 273.15
+    if conv == "bar":
+        return float(value) * 1e5
+    if conv == "hPa":
+        return float(value) * 100
+    if conv == "degmin":
+        return math.radians(float(value)) / 60
+    if conv in ("h", "Ah"):
+        return float(value) * 3600
+    if conv == "nm":
+        return float(value) * 1852
+    if conv == "date" and isinstance(value, str):
+        return float((dt.date.fromisoformat(value) - dt.date(1970, 1, 1)).days)
+    if conv == "time" and isinstance(value, str):
+        h, m, sec = (int(x) for x in value.split(":"))
+        return float(h * 3600 + m * 60 + sec)
+    return float(value)
+
+
+def encode_pgn(pgn: int, values: dict[str, Any]) -> bytes:
+    """Messaggio del PGN dai valori nelle unità mostrate; i campi non indicati valgono «non disponibile»
+    (i byte di soli bit non indicati restano a 1, come i riservati)."""
+    known = PGNS[pgn]
+    size = max((f.byte + (1 if f.kind == "bits" else _SIZES[f.kind][0]) for f in known.fields), default=0)
+    payload = bytearray(b"\xff" * size)
+    for item in known.fields:
+        if item.name not in values:
+            continue
+        raw = round(unconvert(values[item.name], item.conv) / item.resolution)
+        if item.kind == "bits":
+            mask = ((1 << item.length) - 1) << item.start
+            payload[item.byte] = (payload[item.byte] & ~mask) | ((int(raw) << item.start) & mask)
+            continue
+        length, signed = _SIZES[item.kind]
+        bits = length * 8
+        top = (1 << (bits - 1)) - 3 if signed else (1 << bits) - 3
+        low = -(1 << (bits - 1)) if signed else 0
+        raw = max(low, min(top, int(raw)))
+        payload[item.byte:item.byte + length] = raw.to_bytes(length, "little", signed=signed)
+    return bytes(payload)
+
+
+def fast_packet_frames(pgn: int, source: int, payload: bytes, sequence: int = 0, priority: int = 6) -> list[CanFrame]:
+    """Frame fast-packet di un messaggio lungo (o un solo frame se non è fast-packet)."""
+    can_id = make_can_id(pgn, source, priority)
+    if not is_fast_packet(pgn):
+        return [CanFrame(can_id, payload[:8].ljust(8, b"\xff"), True)]
+    seq = (sequence & 0x7) << 5
+    frames = [CanFrame(can_id, bytes([seq, len(payload)]) + payload[:6].ljust(6, b"\xff"), True)]
+    for counter, offset in enumerate(range(6, len(payload), 7), start=1):
+        frames.append(CanFrame(can_id, bytes([seq | counter]) + payload[offset:offset + 7].ljust(7, b"\xff"), True))
+    return frames
+
+
+def encode_ais_n2k(pgn: int, mmsi: int, **v: Any) -> bytes:
+    """PGN AIS 129038, 129039, 129041, 129794, 129809, 129810 (per la simulazione)."""
+    def u16(x: float | None, res: float) -> bytes:
+        return b"\xff\xff" if x is None else struct.pack("<H", max(0, min(0xFFFD, round(x / res))))
+
+    def angle(x: float | None) -> bytes:
+        return u16(None if x is None else math.radians(x % 360), 1e-4)
+
+    def speed(x: float | None) -> bytes:
+        return u16(None if x is None else x * 1852 / 3600, 0.01)
+
+    def pos(lat: float | None, lon: float | None) -> bytes:
+        return struct.pack("<ii", round((lon or 0) * 1e7), round((lat or 0) * 1e7)) if lat is not None else b"\xff" * 8
+
+    def text(x: str | None, n: int) -> bytes:
+        return (x or "").upper().encode("latin-1", "replace")[:n].ljust(n, b"@")
+
+    head = struct.pack("<BI", {129038: 1, 129039: 18, 129041: 21, 129794: 5, 129809: 24, 129810: 24}[pgn], mmsi)
+    if pgn == 129038:
+        return (head + pos(v.get("lat"), v.get("lon")) + b"\x01" + angle(v.get("cog")) + speed(v.get("sog")) + b"\x00\x00\x00"
+                + angle(v.get("heading")) + struct.pack("<h", 0) + bytes([(v.get("status", 0) & 0x0F) | 0xF0, 0xFF]))
+    if pgn == 129039:
+        return (head + pos(v.get("lat"), v.get("lon")) + b"\x01" + angle(v.get("cog")) + speed(v.get("sog")) + b"\x00\x00\x00"
+                + angle(v.get("heading")) + b"\xff\x00\xff")
+    if pgn == 129041:
+        name = (v.get("name") or "").encode("latin-1", "replace")[:34]
+        return (head + pos(v.get("lat"), v.get("lon")) + b"\x01" + b"\xff" * 8 + bytes([v.get("aid_type", 1) & 0x1F, 0, 0, 0])
+                + bytes([len(name) + 2, 1]) + name)
+    if pgn == 129794:
+        return (head + struct.pack("<I", v.get("imo", 0)) + text(v.get("callsign"), 7) + text(v.get("name"), 20)
+                + bytes([v.get("ship_type", 0)]) + u16(v.get("length"), 0.1) + u16(v.get("beam"), 0.1) + b"\xff" * 4
+                + b"\xff" * 6 + u16(v.get("draught"), 0.01) + text(v.get("destination"), 20) + b"\xff\xff")
+    if pgn == 129809:
+        return head + text(v.get("name"), 20) + b"\xff"
+    return (head + bytes([v.get("ship_type", 0)]) + b"@" * 7 + text(v.get("callsign"), 7) + u16(v.get("length"), 0.1)
+            + u16(v.get("beam"), 0.1) + b"\xff" * 4 + b"\xff" * 4 + b"\xff")
 
 
 # ---- ricomposizione fast-packet ------------------------------------------------------------------
@@ -448,7 +550,11 @@ class RawLineCanTransport:
 
 
 def make_n2k_transport(settings: dict[str, Any], name: str) -> Any:
+    from .marine_sim import SimulatedCan, is_simulated
+
     interface = str(settings.get("interface") or "").strip().lower()
+    if is_simulated(interface):
+        return SimulatedCan()
     if interface == "ydraw":
         channel = str(settings.get("channel") or "").strip()
         if not channel:
@@ -506,6 +612,14 @@ class Nmea2000TagSource(ListeningTagSource):
             timeout_s=float(settings.get("timeout_s") or 5.0),
             reconnect=settings.get("reconnect") or None,
         )
+
+    @classmethod
+    def simulated(cls, registry: TagRegistry, config: ConfigFile, spec: Any) -> "Nmea2000TagSource":
+        """Connessione con la simulazione di bordo al posto del bus (licenza DEMO)."""
+        from scada_core.connections import ConnectionSpec
+
+        return cls.from_connection(registry, config, ConnectionSpec(spec.name, spec.driver, spec.description,
+                                                                    {**spec.settings, "interface": "sim"}))
 
     def missing_text(self, name: str) -> str:
         address: N2kAddress = self.addresses[name]

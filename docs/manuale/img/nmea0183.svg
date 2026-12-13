@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 330" font-family="DejaVu Sans, Arial, sans-serif" font-size="13">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#34495e"/></marker></defs>
+  <style>.box{fill:#eef3f8;stroke:#34495e;stroke-width:1.5}.t{font-weight:bold;fill:#1f2d3a}.s{fill:#566573;font-size:11.5px}.a{stroke:#e67e22;stroke-width:2.4;fill:none}.b{stroke:#2471a3;stroke-width:2.4;fill:none}.f{stroke:#34495e;stroke-width:1.6;fill:none;marker-end:url(#a)}</style>
+  <text x="15" y="25" class="t">A — Uno strumento collegato direttamente</text>
+  <rect x="15" y="45" width="140" height="80" rx="6" class="box"/><text x="85" y="72" text-anchor="middle" class="t">GPS</text><text x="85" y="90" text-anchor="middle" class="s">uscita NMEA 0183</text><text x="85" y="106" text-anchor="middle" class="s">(talker)</text>
+  <text x="165" y="68" class="s" fill="#ca6f1e">TX+ / A</text><text x="165" y="113" class="s" fill="#2471a3">TX− / B</text>
+  <path class="a" d="M155 75 H330"/><path class="b" d="M155 100 H330"/>
+  <rect x="330" y="45" width="150" height="80" rx="6" fill="#fef5e7" stroke="#a04000" stroke-width="1.5"/><text x="405" y="72" text-anchor="middle" class="t">Adattatore</text><text x="405" y="90" text-anchor="middle" class="s">USB-RS422/485</text><text x="405" y="106" text-anchor="middle" class="s">isolato (opto)</text>
+  <text x="325" y="68" class="s" text-anchor="end" fill="#ca6f1e">RX+ / A</text><text x="325" y="113" class="s" text-anchor="end" fill="#2471a3">RX− / B</text>
+  <path d="M480 85 H520" stroke="#34495e" stroke-width="3"/><text x="500" y="78" text-anchor="middle" class="s">USB</text>
+  <rect x="520" y="55" width="110" height="60" rx="6" class="box"/><text x="575" y="82" text-anchor="middle" class="t">PC</text><text x="575" y="100" text-anchor="middle" class="s">COM5, 4800 bit/s</text>
+  <text x="645" y="72" class="s">Un talker</text><text x="645" y="88" class="s">può pilotare</text><text x="645" y="104" class="s">più ascoltatori.</text>
+  <text x="15" y="170" class="t">B — Più strumenti: multiplexer</text>
+  <g><rect x="15" y="190" width="120" height="34" rx="5" class="box"/><text x="75" y="212" text-anchor="middle">GPS</text></g>
+  <g><rect x="15" y="232" width="120" height="34" rx="5" class="box"/><text x="75" y="254" text-anchor="middle">Bussola, vento</text></g>
+  <g><rect x="15" y="274" width="120" height="34" rx="5" class="box"/><text x="75" y="296" text-anchor="middle">AIS (38400)</text></g>
+  <path class="f" d="M135 207 H215"/><path class="f" d="M135 249 H215"/><path class="f" d="M135 291 H215"/>
+  <rect x="217" y="190" width="150" height="118" rx="6" fill="#fef5e7" stroke="#a04000" stroke-width="1.5"/><text x="292" y="236" text-anchor="middle" class="t">Multiplexer</text><text x="292" y="254" text-anchor="middle" class="s">NMEA</text><text x="292" y="270" text-anchor="middle" class="s">(USB, Ethernet, Wi-Fi)</text>
+  <path class="f" d="M367 230 H518"/><text x="442" y="222" text-anchor="middle" class="s">USB: COM, 38400 bit/s</text>
+  <path class="f" d="M367 275 H518" stroke-dasharray="6 4"/><text x="442" y="267" text-anchor="middle" class="s">rete: tcp:// o udp://</text>
+  <rect x="520" y="215" width="110" height="75" rx="6" class="box"/><text x="575" y="245" text-anchor="middle" class="t">PC</text><text x="575" y="263" text-anchor="middle" class="s">una sola</text><text x="575" y="278" text-anchor="middle" class="s">connessione</text>
+  <text x="645" y="232" class="s">Due talker non</text><text x="645" y="248" class="s">si collegano mai</text><text x="645" y="264" class="s">allo stesso</text><text x="645" y="280" class="s">ingresso.</text>
+</svg>

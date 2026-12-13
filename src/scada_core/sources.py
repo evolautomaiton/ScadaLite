@@ -73,6 +73,14 @@ _CONNECTION_FACTORIES: dict[str, Union[str, ConnectionFactory]] = {
 }
 
 
+# Con la licenza DEMO (nessun dispositivo reale) questi driver usano una simulazione dedicata
+# invece della sorgente simulata generica: i loro indirizzi non hanno senso per quest'ultima.
+_SIMULATED_FACTORIES: dict[str, Union[str, ConnectionFactory]] = {
+    "nmea0183": "plc_daemon.nmea0183:Nmea0183TagSource.simulated",
+    "nmea2000": "plc_daemon.nmea2000:Nmea2000TagSource.simulated",
+}
+
+
 def register_connection_driver(driver: str, factory: Union[str, ConnectionFactory]) -> None:
     """Driver per `connections.yaml`; la factory riceve (registry della connessione, config, spec)."""
     _CONNECTION_FACTORIES[driver] = factory
@@ -106,7 +114,7 @@ def build_source(registry: TagRegistry, config: ConfigFile, kind_override: str |
             continue  # connessione senza tag: non serve collegarsi
         if spec.driver not in _CONNECTION_FACTORIES:
             raise ConfigError(f"connessione {spec.name}: driver {spec.driver!r} sconosciuto")
-        factory = _CONNECTION_FACTORIES[spec.driver if plc_allowed else "mock"]
+        factory = _CONNECTION_FACTORIES[spec.driver] if plc_allowed else _SIMULATED_FACTORIES.get(spec.driver, _CONNECTION_FACTORIES["mock"])
         if isinstance(factory, str):
             factory = _resolve(factory)
         children[spec.name] = factory(registry.subset(t.name for t in tags), config, spec)

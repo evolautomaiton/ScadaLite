@@ -228,7 +228,8 @@ DRIVERS: dict[str, DriverInfo] = {
         " RMC:7 = 7° campo grezzo; AIS: AIS/NEAREST.distance, AIS/CPA.cpa, AIS/247123456.sog, AIS.count",
         (
             DriverField("port", "Porta", "str", None,
-                        "seriale (/dev/ttyUSB0, COM3), tcp://host:porta (multiplexer, gateway Wi-Fi) o udp://:10110 (ascolto UDP)"),
+                        "seriale (/dev/ttyUSB0, COM3), tcp://host:porta (multiplexer, gateway Wi-Fi), udp://:10110 (ascolto UDP)"
+                        " o sim (simulazione di bordo, anche AIS)"),
             DriverField("baudrate", "Velocità", "choice", "4800", "solo seriale: 4800 standard, 38400 per AIS e strumenti veloci",
                         ("4800", "9600", "19200", "38400", "57600", "115200")),
             DriverField("checksum", "Checksum", "choice", "optional",
@@ -250,8 +251,9 @@ DRIVERS: dict[str, DriverInfo] = {
         " 127488@23.rpm solo dalla sorgente 23; 127488:1 = byte grezzo; AIS: AIS/NEAREST.distance, AIS/CPA.cpa, AIS.count",
         (
             DriverField("interface", "Interfaccia", "choice", "socketcan",
-                        "adattatore CAN (python-can) oppure ydraw = gateway in formato RAW (Yacht Devices YDWG-02, YDEN-02, YDNU-02)",
-                        (*CAN_INTERFACES, "ydraw")),
+                        "adattatore CAN (python-can), ydraw = gateway in formato RAW (Yacht Devices YDWG-02, YDEN-02, YDNU-02)"
+                        " o sim = simulazione di bordo (anche AIS)",
+                        (*CAN_INTERFACES, "ydraw", "sim")),
             DriverField("channel", "Canale", "str", None,
                         "es. can0, PCAN_USBBUS1, COM5; con ydraw: tcp://192.168.4.1:1457, udp://:1456 o la porta seriale"),
             DriverField("bitrate", "Bitrate", "choice", "250000", "NMEA 2000 = 250000 bit/s (ignorato con ydraw)",

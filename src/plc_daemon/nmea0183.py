@@ -337,9 +337,12 @@ class Nmea0183TagSource(ListeningTagSource):
         checksum_mode = str(settings.get("checksum") or "optional").lower()
         if checksum_mode not in ("optional", "required"):
             raise ConfigError(f"connessione {spec.name}: checksum deve essere optional o required")
+        from .marine_sim import SimulatedLines, is_simulated
+
+        port = str(settings.get("port") or "")
         return cls(
             registry,
-            make_line_transport(str(settings.get("port") or ""), baudrate, spec.name, float(settings.get("timeout_s") or 5.0)),
+            SimulatedLines() if is_simulated(port) else make_line_transport(port, baudrate, spec.name, float(settings.get("timeout_s") or 5.0)),
             require_checksum=checksum_mode == "required",
             ais=tracker_from_settings(settings, spec.name),
             rx_timeout_ms=float(settings.get("rx_timeout_ms") if settings.get("rx_timeout_ms") not in (None, "") else 5000),
@@ -348,6 +351,14 @@ class Nmea0183TagSource(ListeningTagSource):
             timeout_s=float(settings.get("timeout_s") or 5.0),
             reconnect=settings.get("reconnect") or None,
         )
+
+    @classmethod
+    def simulated(cls, registry: TagRegistry, config: ConfigFile, spec: Any) -> "Nmea0183TagSource":
+        """Connessione con la simulazione di bordo al posto della porta (licenza DEMO)."""
+        from scada_core.connections import ConnectionSpec
+
+        return cls.from_connection(registry, config, ConnectionSpec(spec.name, spec.driver, spec.description,
+                                                                    {**spec.settings, "port": "sim"}))
 
     def missing_text(self, name: str) -> str:
         address: SentenceAddress = self.addresses[name]

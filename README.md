@@ -53,6 +53,25 @@ tests/                 pytest (core, OPC UA end-to-end, logger, HMI offscreen)
   fixtures/            copia fissa della configurazione d'esempio usata dai test
 ```
 
+## Manuale utente
+
+`docs/manuale/` contiene il manuale utente in PDF: installazione, configurazione, oggetti HMI con
+illustrazioni, driver e collegamenti hardware.
+
+```bash
+python docs/manuale/genera_manuale.py      # dist/Manuale_utente_scada-lite.pdf
+```
+
+- **Sorgenti**: i capitoli sono in `capitoli/*.md`, gli schemi dei collegamenti in `img/*.svg`.
+- **Illustrazioni**: le immagini degli oggetti sono disegnate dalle classi vere, sul progetto di
+  `tests/fixtures`.
+- **Tabelle**: quelle delle proprietà degli oggetti (`{{proprieta:tipo}}`) e delle impostazioni dei
+  driver (`{{impostazioni:driver}}`) sono generate dal codice, così restano allineate al programma.
+- **Strumenti**: servono il pacchetto `markdown` (dipendenze `dev`) e Chrome o Chromium per la
+  stampa in PDF.
+- **Pacchetto Windows**: `windows/build.sh` lo genera e lo include come `MANUALE_UTENTE.pdf`.
+- **Test**: un test controlla che ogni oggetto e ogni driver sia documentato.
+
 ## Installazione su Linux
 
 ```bash
@@ -410,6 +429,16 @@ entro *TCPA di allarme* (15 min); nell'elenco sono i primi, poi gli altri per di
 bersaglio (sul radar o nell'elenco) compaiono i dettagli: nome, MMSI, nominativo, tipo, stato,
 posizione, velocità, rotta, distanza, rilevamento, CPA, TCPA, dimensioni e destinazione.
 + e − cambiano la portata (da 0,25 a 48 nm; quella iniziale è *Portata radar*).
+
+**Simulazione di bordo**: con `port: sim` (NMEA 0183) o `interface: sim` (NMEA 2000), e sempre con
+la licenza DEMO al posto della porta o del bus configurati, i driver ricevono frasi e frame veri
+generati da una scena simulata, quindi funzionano tutti gli indirizzi. La nave propria naviga a
+6,5 nodi su un cerchio di 1,5 nm al largo di Genova. Ci sono GPS, bussola, vento apparente e vero,
+profondità, log, temperature, pressione, due motori, serbatoi, batteria e banco interruttori.
+Il traffico AIS comprende navi in transito, una all'ancora, un peschereccio, due imbarcazioni di
+classe B, una boa e una stazione costiera. Ogni 25 minuti una nave da carico (GRANDE NAVIGATORE)
+arriva in rotta di collisione con CPA 0,2 nm, per provare gli allarmi su CPA e TCPA. La scena dipende
+solo dall'ora, quindi HMI, accesso remoto e daemon mostrano gli stessi bersagli.
 
 Tutti questi driver leggono a polling solo i tag in uso (per gruppi di `poll_ms`), notificano solo le
 variazioni, rileggono subito un tag appena scritto e si riconnettono con backoff esponenziale; un
@@ -847,7 +876,7 @@ disattiva (dati simulati) e l'HMI lo segnala in rosso; l'editor non crea pagine 
 ## Test
 
 ```bash
-pytest                    # 350 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 357 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
