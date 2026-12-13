@@ -83,7 +83,8 @@
           "props": {
             "min": 0,
             "max": 3000,
-            "decimals": 0
+            "decimals": 0,
+            "updown": true
           }
         },
         {
@@ -97,6 +98,37 @@
           "label": "Velocità attuale",
           "props": {
             "decimals": 0
+          }
+        },
+        {
+          "id": "slider_setpoint",
+          "type": "slider",
+          "tag": "Speed_Setpoint",
+          "x": 40,
+          "y": 420,
+          "width": 420,
+          "height": 70,
+          "label": "Setpoint velocità",
+          "props": {
+            "min": 0,
+            "max": 3000,
+            "step": 50
+          }
+        },
+        {
+          "id": "knob_setpoint",
+          "type": "knob",
+          "tag": "Speed_Setpoint",
+          "x": 480,
+          "y": 400,
+          "width": 160,
+          "height": 180,
+          "label": "Setpoint",
+          "props": {
+            "min": 0,
+            "max": 3000,
+            "step": 50,
+            "color": "#f39c12"
           }
         },
         {
