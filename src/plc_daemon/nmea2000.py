@@ -37,6 +37,7 @@ from scada_core.errors import ConfigError
 from scada_core.models import TagValue
 from scada_core.registry import TagRegistry
 
+from .ais import AIS_PGNS, AisAddress, AisTracker, ais_tag_value, is_ais_address, parse_ais_address, tracker_from_settings
 from .canbus import CanFrame, byte_size, decode_bytes, make_transport
 from .listening import ListeningTagSource, LineTransport, make_line_transport
 from .polling import describe, soft_coerce
@@ -149,6 +150,14 @@ FAST_PACKET = {
 }
 
 
+OWN_SHIP = {
+    129025: {"lat": "lat", "lon": "lon"},
+    129029: {"lat": "lat", "lon": "lon"},
+    129026: {"cog": "cog", "sog": "sog"},
+    127250: {"heading": "heading"},
+}
+
+
 def is_fast_packet(pgn: int, extra: frozenset[int] = frozenset()) -> bool:
     return pgn in FAST_PACKET or pgn in extra or 130816 <= pgn <= 131071 or (pgn in PGNS and PGNS[pgn].fast)
 
@@ -214,7 +223,9 @@ class N2kAddress:
     length: int | None = None
 
 
-def parse_address(text: str) -> N2kAddress:
+def parse_address(text: str) -> N2kAddress | AisAddress:
+    if is_ais_address(text):
+        return parse_ais_address(text)
     match = _ADDRESS.match(str(text))
     if not match:
         raise ValueError(f"indirizzo NMEA 2000 {text!r} non valido (es. 127488.rpm, 127488[1].rpm, 130306[2].speed, 127488@23:1)")
@@ -463,17 +474,20 @@ def _fast_extra(text: Any, name: str) -> frozenset[int]:
 class Nmea2000TagSource(ListeningTagSource):
     driver_label = "NMEA 2000"
 
-    def __init__(self, registry: TagRegistry, transport: Any, *, fast_packet: frozenset[int] = frozenset(), **kwargs: Any) -> None:
+    def __init__(self, registry: TagRegistry, transport: Any, *, fast_packet: frozenset[int] = frozenset(),
+                 ais: AisTracker | None = None, **kwargs: Any) -> None:
         self.transport = transport
+        self.ais = ais or AisTracker()
         self.fast_extra = frozenset(fast_packet)
         self.assembler = FastPacketAssembler()
         self.seen: dict[tuple[int, int], int] = {}
         super().__init__(registry, **kwargs)
         self._by_pgn: dict[int, list[str]] = {}
         for name, address in self.addresses.items():
-            self._by_pgn.setdefault(address.pgn, []).append(name)
+            if isinstance(address, N2kAddress):
+                self._by_pgn.setdefault(address.pgn, []).append(name)
 
-    def parse(self, text: str) -> N2kAddress:
+    def parse(self, text: str) -> N2kAddress | AisAddress:
         return parse_address(text)
 
     @classmethod
@@ -485,6 +499,7 @@ class Nmea2000TagSource(ListeningTagSource):
             registry,
             make_n2k_transport(settings, spec.name),
             fast_packet=_fast_extra(settings.get("fast_packet"), spec.name),
+            ais=tracker_from_settings(settings, spec.name),
             rx_timeout_ms=float(settings.get("rx_timeout_ms") if settings.get("rx_timeout_ms") not in (None, "") else 5000),
             name=spec.name,
             poll_ms=float(settings.get("poll_ms") or 500),
@@ -524,9 +539,36 @@ class Nmea2000TagSource(ListeningTagSource):
                 return None
         key = (ident.pgn, ident.source)
         self.seen[key] = self.seen.get(key, 0) + 1
+        if ident.pgn in AIS_PGNS:
+            self.ais.feed_n2k(ident.pgn, payload)
+        elif ident.pgn in OWN_SHIP:
+            self._own_ship(ident.pgn, payload)
         for name in self._by_pgn.get(ident.pgn, ()):
             self._match(name, ident.source, payload)
         return ident.pgn, ident.source, payload
+
+    def _own_ship(self, pgn: int, payload: bytes) -> None:
+        """Posizione, rotta e velocità della nave propria (per distanza e CPA dei bersagli AIS)."""
+        known = PGNS[pgn]
+        if pgn in (129026, 127250):           # solo riferimento vero
+            try:
+                if field_raw(_field(known, "reference")[0], payload) != 0:
+                    return
+            except ValueError:
+                return
+        values: dict[str, Any] = {}
+        for key, name in OWN_SHIP[pgn].items():
+            try:
+                values[key] = decode_field(known, name, payload)
+            except ValueError:
+                pass
+        if values:
+            self.ais.update_own(**values)
+
+    def _computed(self, name: str, address: Any) -> TagValue | None:
+        if isinstance(address, AisAddress):
+            return ais_tag_value(self.ais, self.registry.get(name), address)
+        return None
 
     def _match(self, name: str, source: int, payload: bytes) -> None:
         address: N2kAddress = self.addresses[name]
@@ -587,7 +629,8 @@ def probe_connection(config: ConfigFile, spec: Any, listen_s: float = 2.0) -> st
         devices = sorted({src for _, src in source.seen})
         shown = ", ".join(f"{pgn}" + (f" {PGNS[pgn].name}" if pgn in PGNS else "") for pgn in sorted(pgns)[:14])
         more = " …" if len(pgns) > 14 else ""
+        ais = f"; {len(source.ais.targets)} bersagli AIS" if source.ais.targets else ""
         return (f"{where} aperto: {sum(source.seen.values())} messaggi in {listen_s:.0f} s da {len(devices)} dispositivi "
-                f"(sorgenti {', '.join(map(str, devices[:12]))}) — PGN {shown}{more}")
+                f"(sorgenti {', '.join(map(str, devices[:12]))}) — PGN {shown}{more}{ais}")
 
     return asyncio.run(run())

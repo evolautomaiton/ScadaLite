@@ -28,6 +28,7 @@ from scada_core.errors import ConfigError
 from scada_core.models import DataType, TagValue
 from scada_core.registry import TagRegistry
 
+from .ais import AisAddress, AisTracker, ais_tag_value, is_ais_address, parse_ais_address, tracker_from_settings
 from .listening import ListeningTagSource, LineTransport, make_line_transport
 from .polling import soft_coerce
 
@@ -81,6 +82,14 @@ QUALIFIED = {"MWV": True, "XDR": True, "RPM": False}
 VALIDITY = {"RMC": (2, "A"), "GLL": (6, "A"), "GGA": (6, "nonzero"), "MWV": (5, "A"), "ROT": (2, "A"),
             "RPM": (5, "A"), "XTE": (1, "A")}
 STATUS_FIELDS = {"valid", "quality", "time", "date"}
+# Frasi da cui prendere i dati della nave propria: chiave AIS -> campo della frase.
+OWN_SHIP = {
+    "RMC": {"lat": "lat", "lon": "lon", "sog": "sog", "cog": "cog"},
+    "GGA": {"lat": "lat", "lon": "lon"},
+    "GLL": {"lat": "lat", "lon": "lon"},
+    "VTG": {"cog": "cog", "sog": "sog"},
+    "HDT": {"heading": "heading"},
+}
 
 _ADDRESS = re.compile(r"^\s*(?P<id>[A-Za-z]{3,6})(?:/(?P<qual>[^.:\s]+))?(?:\.(?P<name>[A-Za-z_]+)|:(?P<index>\d{1,2}))?\s*$")
 
@@ -114,7 +123,9 @@ def split_identifier(identifier: str) -> tuple[str | None, str]:
     raise ValueError(f"identificativo {identifier!r} non valido: tipo di frase (RMC), talker + tipo (GPRMC) o frase proprietaria (PGRME)")
 
 
-def parse_address(text: str) -> SentenceAddress:
+def parse_address(text: str) -> SentenceAddress | AisAddress:
+    if is_ais_address(text):
+        return parse_ais_address(text)
     match = _ADDRESS.match(str(text))
     if not match:
         raise ValueError(f"indirizzo NMEA 0183 {text!r} non valido (es. RMC.lat, GPGGA.altitude, MWV/R.speed, XDR/Barometer, RMC:7)")
@@ -298,17 +309,20 @@ def raw_value(text: str, data_type: DataType) -> Any:
 class Nmea0183TagSource(ListeningTagSource):
     driver_label = "NMEA 0183"
 
-    def __init__(self, registry: TagRegistry, transport: LineTransport, *, require_checksum: bool = False, **kwargs: Any) -> None:
+    def __init__(self, registry: TagRegistry, transport: LineTransport, *, require_checksum: bool = False,
+                 ais: AisTracker | None = None, **kwargs: Any) -> None:
         self.transport = transport
+        self.ais = ais or AisTracker()
         self.require_checksum = require_checksum
         self.bad_sentences = 0
         self.last_problem = ""
         super().__init__(registry, **kwargs)
         self._by_sentence: dict[str, list[str]] = {}
         for name, address in self.addresses.items():
-            self._by_sentence.setdefault(address.key, []).append(name)
+            if isinstance(address, SentenceAddress):
+                self._by_sentence.setdefault(address.key, []).append(name)
 
-    def parse(self, text: str) -> SentenceAddress:
+    def parse(self, text: str) -> SentenceAddress | AisAddress:
         return parse_address(text)
 
     @classmethod
@@ -327,6 +341,7 @@ class Nmea0183TagSource(ListeningTagSource):
             registry,
             make_line_transport(str(settings.get("port") or ""), baudrate, spec.name, float(settings.get("timeout_s") or 5.0)),
             require_checksum=checksum_mode == "required",
+            ais=tracker_from_settings(settings, spec.name),
             rx_timeout_ms=float(settings.get("rx_timeout_ms") if settings.get("rx_timeout_ms") not in (None, "") else 5000),
             name=spec.name,
             poll_ms=float(settings.get("poll_ms") or 500),
@@ -360,10 +375,33 @@ class Nmea0183TagSource(ListeningTagSource):
                 self.last_problem = str(exc)
             return None
         self._received()
+        if sentence.sentence in ("VDM", "VDO"):
+            self.ais.feed_vdm(sentence.fields, own=sentence.sentence == "VDO")
+        elif sentence.sentence in OWN_SHIP:
+            self._own_ship(sentence)
         names = self._by_sentence.get(sentence.sentence)
         if names:
             self._dispatch_sentence(sentence, names)
         return sentence
+
+    def _own_ship(self, sentence: Sentence) -> None:
+        """Posizione, rotta e velocità della nave propria (per distanza e CPA dei bersagli AIS)."""
+        kind, f = sentence.sentence, sentence.fields
+        if invalid_reason(kind, f):
+            return
+        values: dict[str, Any] = {}
+        for key, field_name in OWN_SHIP[kind].items():
+            try:
+                values[key] = decode_field(FIELDS[kind][field_name], f)
+            except FieldError:
+                pass
+        if values:
+            self.ais.update_own(**values)
+
+    def _computed(self, name: str, address: Any) -> TagValue | None:
+        if isinstance(address, AisAddress):
+            return ais_tag_value(self.ais, self.registry.get(name), address)
+        return None
 
     def _dispatch_sentence(self, sentence: Sentence, names: list[str]) -> None:
         variants = _qualifiers(sentence)
@@ -420,6 +458,7 @@ def probe_connection(config: ConfigFile, spec: Any, listen_s: float = 2.0) -> st
             return f"{where} aperto, nessun dato ricevuto in {listen_s:.0f} s"
         shown = ", ".join(sorted(seen)[:16]) + (" …" if len(seen) > 16 else "")
         bad = f"; {source.bad_sentences} scartate ({source.last_problem})" if source.bad_sentences else ""
-        return f"{where} aperto: {sum(seen.values())} frasi in {listen_s:.0f} s — {shown}{bad}"
+        ais = f"; {len(source.ais.targets)} bersagli AIS" if source.ais.targets else ""
+        return f"{where} aperto: {sum(seen.values())} frasi in {listen_s:.0f} s — {shown}{bad}{ais}"
 
     return asyncio.run(run())

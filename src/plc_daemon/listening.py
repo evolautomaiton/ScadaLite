@@ -257,6 +257,10 @@ class ListeningTagSource(PollingTagSource):
     def missing_text(self, name: str) -> str:
         return "nessun dato ricevuto"
 
+    def _computed(self, name: str, address: Any) -> TagValue | None:
+        """Valore calcolato alla lettura (es. bersagli AIS); None = valore dai messaggi ricevuti."""
+        return None
+
     # ---- connessione ----
     async def _open(self) -> None:
         await self._stop_tasks()
@@ -311,6 +315,10 @@ class ListeningTagSource(PollingTagSource):
         for name in names:
             if name in self.invalid:
                 results[name] = TagValue.bad(name, self.invalid[name])
+                continue
+            computed = self._computed(name, self.addresses[name])
+            if computed is not None:
+                results[name] = computed
                 continue
             cached = self._values.get(name)
             if cached is None:

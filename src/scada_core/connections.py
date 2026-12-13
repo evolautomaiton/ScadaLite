@@ -225,7 +225,7 @@ DRIVERS: dict[str, DriverInfo] = {
         "NMEA 0183 (GPS, bussola, ecoscandaglio, anemometro, multiplexer; sola lettura)",
         "frase.campo, es. RMC.lat, RMC.sog, GGA.altitude, HDT.heading, DPT.depth, MTW.temperature,"
         " MWV/R.speed (vento apparente; /T vero), RPM/E1.rpm, XDR/<nome> (trasduttore); GPRMC.lat solo dal talker GP;"
-        " RMC:7 = 7° campo grezzo",
+        " RMC:7 = 7° campo grezzo; AIS: AIS/NEAREST.distance, AIS/CPA.cpa, AIS/247123456.sog, AIS.count",
         (
             DriverField("port", "Porta", "str", None,
                         "seriale (/dev/ttyUSB0, COM3), tcp://host:porta (multiplexer, gateway Wi-Fi) o udp://:10110 (ascolto UDP)"),
@@ -233,6 +233,8 @@ DRIVERS: dict[str, DriverInfo] = {
                         ("4800", "9600", "19200", "38400", "57600", "115200")),
             DriverField("checksum", "Checksum", "choice", "optional",
                         "optional = verificato se presente · required = frasi senza checksum scartate", ("optional", "required")),
+            DriverField("ais_timeout_min", "Validità AIS [min]", "int", 10, "bersaglio AIS non ricevuto da più di… = rimosso"),
+            DriverField("cpa_horizon_min", "Orizzonte CPA [min]", "int", 60, "AIS/CPA considera i bersagli con TCPA entro…"),
             DriverField("rx_timeout_ms", "Timeout ricezione [ms]", "int", 5000, "dato non ricevuto da più di… = tag BAD (0 = nessun controllo)"),
             DriverField("poll_ms", "Controllo [ms]", "int", 500, "intervallo di controllo dei timeout"),
         ),
@@ -245,7 +247,7 @@ DRIVERS: dict[str, DriverInfo] = {
         "NMEA 2000 (bus CAN nautico: motori, serbatoi, batterie, strumenti; sola lettura)",
         "PGN.campo, es. 127488.rpm, 127488[1].rpm (istanza 1), 127489[0].oil_pressure, 127505[0].level, 127508[0].voltage,"
         " 128267.depth, 129025.lat, 130306[2].speed (vento apparente), 130312[instance=0,source=2].temperature;"
-        " 127488@23.rpm solo dalla sorgente 23; 127488:1 = byte grezzo",
+        " 127488@23.rpm solo dalla sorgente 23; 127488:1 = byte grezzo; AIS: AIS/NEAREST.distance, AIS/CPA.cpa, AIS.count",
         (
             DriverField("interface", "Interfaccia", "choice", "socketcan",
                         "adattatore CAN (python-can) oppure ydraw = gateway in formato RAW (Yacht Devices YDWG-02, YDEN-02, YDNU-02)",
@@ -256,6 +258,8 @@ DRIVERS: dict[str, DriverInfo] = {
                         ("250000", "125000", "500000")),
             DriverField("fast_packet", "PGN fast-packet aggiuntivi", "str", None,
                         "PGN proprietari o non elencati trasmessi in più frame, separati da virgola"),
+            DriverField("ais_timeout_min", "Validità AIS [min]", "int", 10, "bersaglio AIS non ricevuto da più di… = rimosso"),
+            DriverField("cpa_horizon_min", "Orizzonte CPA [min]", "int", 60, "AIS/CPA considera i bersagli con TCPA entro…"),
             DriverField("rx_timeout_ms", "Timeout ricezione [ms]", "int", 5000, "dato non ricevuto da più di… = tag BAD (0 = nessun controllo)"),
             DriverField("poll_ms", "Controllo [ms]", "int", 500, "intervallo di controllo dei timeout"),
         ),

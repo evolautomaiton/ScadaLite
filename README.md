@@ -376,6 +376,29 @@ temperature in °C. I valori «non disponibile» trasmessi dallo strumento rendo
 Per entrambi i driver «Prova connessione» ascolta 2 secondi ed elenca frasi o PGN e dispositivi
 ricevuti: il modo più rapido per sapere che cosa trasmette la rete di bordo.
 
+**AIS** (con entrambi i driver): i bersagli arrivano dalle frasi `!AIVDM` (`!AIVDO` = nave propria)
+di un ricevitore o transponder AIS su NMEA 0183, oppure dai PGN 129038, 129039, 129041, 129794,
+129809 e 129810 su NMEA 2000. Messaggi decodificati: tipi 1-3, 4, 5, 18, 19, 21, 24, 27, anche in
+più parti. Un bersaglio non ricevuto da più di `ais_timeout_min` (10) minuti viene rimosso.
+
+| Indirizzo | Significato |
+|---|---|
+| `AIS/247123456.sog` | campo del bersaglio con quell'MMSI |
+| `AIS/NEAREST.name`, `AIS/NEAREST2.distance` | bersaglio più vicino, secondo più vicino… (fino a 50) |
+| `AIS/CPA.cpa`, `AIS/CPA.tcpa`, `AIS/CPA.name` | bersaglio con il CPA minore tra quelli in avvicinamento entro `cpa_horizon_min` (60) minuti; `CPA2`… i successivi |
+| `AIS/OWN.lat`, `AIS/OWN.sog`, `AIS/OWN.mmsi` | nave propria |
+| `AIS.count` | numero di bersagli presenti |
+
+Campi: `mmsi`, `name`, `callsign`, `imo`, `class` (A, B, AtoN, base), `ship_type`, `ship_type_text`,
+`nav_status`, `nav_status_text` (es. «all'ancora»), `lat`, `lon`, `sog` [kn], `cog`, `heading`,
+`rot` [°/min], `length`, `beam`, `draught` [m], `destination`, `age` [s], e calcolati rispetto alla
+nave propria `distance` [nm], `bearing` [°], `cpa` [nm], `tcpa` [min] (negativo = già passato).
+La nave propria si ricava dal GPS della stessa connessione (RMC, GGA, GLL, VTG, HDT, `!AIVDO`;
+su NMEA 2000 i PGN 129025, 129029, 129026, 127250): senza posizione distanza e CPA sono BAD.
+Un allarme anticollisione si ottiene con le soglie della tabella tag, ad esempio `alarm_low` = 0,5
+su un tag `AIS/CPA.cpa`. Un tag di un bersaglio che manca o di un dato non ancora ricevuto (il nome
+arriva ogni 6 minuti) è BAD con il motivo.
+
 Tutti questi driver leggono a polling solo i tag in uso (per gruppi di `poll_ms`), notificano solo le
 variazioni, rileggono subito un tag appena scritto e si riconnettono con backoff esponenziale; un
 indirizzo errato rende BAD solo quel tag. L'editor delle connessioni ha la «Prova connessione»
@@ -812,7 +835,7 @@ disattiva (dati simulati) e l'HMI lo segnala in rosso; l'editor non crea pagine 
 ## Test
 
 ```bash
-pytest                    # 343 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 347 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 

@@ -330,3 +330,145 @@ def test_nmea_drivers_registered():
     problems = check_connections([ConnectionSpec("a", "nmea0183", "", {}), ConnectionSpec("b", "nmea2000", "", {}),
                                   ConnectionSpec("c", "nmea0183", "", {"port": "COM3"})])
     assert problems == ["a: manca la porta (seriale, tcp://host:porta o udp://:porta)", "b: manca l'interfaccia CAN"]
+
+
+# ---- AIS -----------------------------------------------------------------------------------------
+from plc_daemon.ais import AisAddress, AisTracker, AisUnavailable, parse_ais_address  # noqa: E402
+
+AIS_POSITION = "!AIVDM,1,1,,B,177KQJ5000G?tO`K>RA1wUbN0TKH,0*5C"           # esempi della documentazione gpsd
+AIS_STATIC = ["!AIVDM,2,1,1,A,55?MbV02;H;s<HtKR20EHE:0@T4@Dn2222222216L961O5Gf0NSQEp6ClRp8,0*1C",
+              "!AIVDM,2,2,1,A,88888888880,2*25"]
+
+
+def ais_bits(*parts: tuple[int, int]) -> str:
+    """Campi (valore, bit) in un'unica stringa di bit (complemento a due per i negativi)."""
+    return "".join(format(value & ((1 << bits) - 1), f"0{bits}b") for value, bits in parts)
+
+
+def vdm(bits: str, kind: str = "VDM") -> str:
+    fill = -len(bits) % 6
+    bits += "0" * fill
+    payload = "".join(chr(v + 48 if v < 40 else v + 56) for v in (int(bits[i:i + 6], 2) for i in range(0, len(bits), 6)))
+    body = f"AI{kind},1,1,,A,{payload},{fill}"
+    return f"!{body}*{checksum(body):02X}"
+
+
+def class_a(mmsi: int, lat: float, lon: float, sog: float, cog: float, status: int = 0) -> str:
+    return vdm(ais_bits((1, 6), (0, 2), (mmsi, 30), (status, 4), (0, 8), (round(sog * 10), 10), (1, 1),
+                        (round(lon * 600000), 28), (round(lat * 600000), 27), (round(cog * 10), 12), (511, 9), (0, 6), (0, 25)))
+
+
+def test_ais_addresses_and_known_messages():
+    assert parse_ais_address("AIS/NEAREST.distance") == AisAddress("distance", rank="nearest")
+    assert parse_ais_address("ais/cpa3.Name") == AisAddress("name", rank="cpa", index=3)
+    assert parse_ais_address("AIS/247123456.sog") == AisAddress("sog", 247123456)
+    assert parse_ais_address("AIS.count").rank == "count" and parse_ais_address("AIS/OWN.lat").rank == "own"
+    for bad in ("AIS.sog", "AIS/1234.sog", "AIS/NEAREST.foo", "AIS/OWN.name", "AIS/NEAREST99.sog", "AIS/NEAREST"):
+        assert nmea0183.validate_address(bad) and nmea2000.validate_address(bad), bad
+    assert nmea0183.validate_address("AISSD:1") == ""                       # frase AISSD, non un indirizzo AIS
+
+    tracker = AisTracker()
+    assert tracker.feed_vdm(parse_sentence(AIS_POSITION).fields)
+    assert not tracker.feed_vdm(parse_sentence(AIS_STATIC[0]).fields) and tracker.feed_vdm(parse_sentence(AIS_STATIC[1]).fields)
+    moored, ship = tracker.targets[477553000], tracker.targets[351759000]
+    assert (moored.nav_status, moored.lat, moored.lon, moored.cog, moored.heading) == (5, 47.5828333, -122.3458333, 51.0, 181.0)
+    assert (ship.name, ship.callsign, ship.imo, ship.ship_type, ship.destination) == ("EVER DIADEM", "3FOF8", 9134270, 70, "NEW YORK")
+    assert (ship.length, ship.beam, ship.draught) == (295.0, 32.0, 12.2)
+    assert tracker.value(AisAddress("nav_status_text", 477553000)) == "ormeggiata"
+    assert tracker.value(AisAddress("ship_type_text", 351759000)) == "carico"
+
+
+def test_ais_cpa_ranking_and_expiry():
+    now = [1000.0]
+    tracker = AisTracker(timeout_min=10, cpa_horizon_min=30, clock=lambda: now[0])
+    with pytest.raises(AisUnavailable, match="posizione propria"):
+        tracker.value(AisAddress("distance", rank="nearest"))
+    tracker.update_own(lat=45.0, lon=10.0, sog=10.0, cog=0.0)
+    tracker.update_target(111111111, "A", lat=45.0 + 2 / 60, lon=10.0, sog=10.0, cog=180.0, name="ROTTA OPPOSTA")   # 2 nm a nord
+    tracker.update_target(222222222, "B", lat=45.0, lon=10.0 + 1 / 60 / math.cos(math.radians(45)), sog=0.0, cog=0.0)  # 1 nm a est, ferma
+    tracker.update_target(333333333, "A", lat=45.0 - 1.5 / 60, lon=10.0, sog=5.0, cog=180.0)   # dietro, si allontana
+    assert tracker.value(AisAddress("mmsi", rank="nearest")) == 222222222
+    assert tracker.value(AisAddress("distance", rank="nearest")) == pytest.approx(1.0, abs=0.01)
+    assert tracker.value(AisAddress("bearing", rank="nearest")) == pytest.approx(90, abs=0.2)
+    assert tracker.value(AisAddress("name", rank="cpa")) == "ROTTA OPPOSTA"
+    assert tracker.value(AisAddress("cpa", rank="cpa")) == pytest.approx(0, abs=0.01)
+    assert tracker.value(AisAddress("tcpa", rank="cpa")) == pytest.approx(6.0, abs=0.05)      # 2 nm a 20 kn relativi
+    assert tracker.value(AisAddress("tcpa", 333333333)) < 0                                      # già passata
+    assert tracker.value(AisAddress("mmsi", rank="cpa", index=2)) == 222222222
+    with pytest.raises(AisUnavailable, match="3° bersaglio"):
+        tracker.value(AisAddress("mmsi", rank="cpa", index=3))
+    with pytest.raises(AisUnavailable, match="non ancora ricevuto"):
+        tracker.value(AisAddress("name", 222222222))
+    assert tracker.value(AisAddress("count", rank="count")) == 3
+    now[0] += 601
+    tracker.update_own(lat=45.0, lon=10.0)
+    assert tracker.value(AisAddress("count", rank="count")) == 0
+    with pytest.raises(AisUnavailable, match="non ricevuto"):
+        tracker.value(AisAddress("sog", 111111111))
+
+
+async def test_ais_over_nmea0183():
+    queue: asyncio.Queue[str] = asyncio.Queue()
+    server, port, _ = await _serve_lines(queue)
+    tags = [TagDefinition("Count", "AIS.count", DataType.INT32),
+            TagDefinition("NearName", "AIS/NEAREST.name", DataType.STRING),
+            TagDefinition("NearDist", "AIS/NEAREST.distance", DataType.FLOAT),
+            TagDefinition("CpaMmsi", "AIS/CPA.mmsi", DataType.UINT32),
+            TagDefinition("Tcpa", "AIS/CPA.tcpa", DataType.FLOAT),
+            TagDefinition("Status", "AIS/477553000.nav_status_text", DataType.STRING),
+            TagDefinition("OwnMmsi", "AIS/OWN.mmsi", DataType.UINT32),
+            TagDefinition("Sog", "RMC.sog", DataType.FLOAT)]
+    spec = ConnectionSpec("ais", "nmea0183", "", {"port": f"tcp://127.0.0.1:{port}", "poll_ms": 50, "cpa_horizon_min": 30})
+    source = Nmea0183TagSource.from_connection(TagRegistry(tags), ConfigFile(), spec)
+    values: dict[str, Any] = {}
+    try:
+        for tag in tags:
+            source.subscribe(tag.name, lambda v: values.__setitem__(v.name, v))
+        await source.start()
+        await wait_for(lambda: source.connected and "NearDist" in values)
+        assert "posizione propria" in values["NearDist"].status
+        for line in (nmea("GPRMC,120000,A,4500.000,N,01000.000,E,10.0,0.0,131226,,"), AIS_POSITION, *AIS_STATIC,
+                     class_a(247000001, 45 + 2 / 60, 10.0, 10.0, 180.0), vdm(ais_bits((5, 6), (0, 2), (247000001, 30), (0, 2),
+                     (0, 30), *[(0, 6)] * 7, *[(ord(c) - 64 if c != " " else 32, 6) for c in "PERICOLO".ljust(20, "@")], (0, 192))),
+                     class_a(247999999, 45.0, 10.0, 10.0, 0.0).replace("AIVDM", "AIVDO").rsplit("*", 1)[0]):
+            await queue.put(line)
+        await wait_for(lambda: values["Count"].value == 3 and values["NearName"].is_good and values["OwnMmsi"].is_good)
+        assert values["NearName"].value == "PERICOLO" and values["NearDist"].value == pytest.approx(2.0, abs=0.01)
+        assert values["CpaMmsi"].value == 247000001 and values["Tcpa"].value == pytest.approx(6.0, abs=0.05)
+        assert values["Status"].value == "ormeggiata" and values["OwnMmsi"].value == 247999999
+        assert values["Sog"].value == pytest.approx(10.0)
+    finally:
+        await source.stop()
+        server.close()
+
+
+async def test_ais_over_nmea2000():
+    network = FakeCanNetwork()
+    device = FakeCanTransport(network)
+    await device.open()
+    tags = [TagDefinition("Name", "AIS/366123456.name", DataType.STRING),
+            TagDefinition("Sog", "AIS/366123456.sog", DataType.FLOAT),
+            TagDefinition("Cls", "AIS/NEAREST.class", DataType.STRING),
+            TagDefinition("Dist", "AIS/NEAREST.distance", DataType.FLOAT),
+            TagDefinition("Status", "AIS/366123456.nav_status", DataType.BYTE)]
+    source = Nmea2000TagSource(TagRegistry(tags), FakeCanTransport(network), name="n2k", poll_ms=40, timeout_s=0.5)
+    values: dict[str, Any] = {}
+    try:
+        for tag in tags:
+            source.subscribe(tag.name, lambda v: values.__setitem__(v.name, v))
+        await source.start()
+        await wait_for(lambda: source.connected and "Name" in values)
+        await device.send(frame(129025, 3, struct.pack("<ii", int(45.0 * 1e7), int(10.0 * 1e7))))
+        await device.send(frame(129026, 3, struct.pack("<BBHH", 0, 0xFC, 0, int(5 * 1852 / 3600 / 0.01)) + b"\xff\xff"))
+        position = (bytes([18]) + struct.pack("<Iii", 366123456, int(10.0 * 1e7), int((45.0 + 3 / 60) * 1e7)) + b"\x00"
+                    + struct.pack("<HH", int(math.radians(90) / 1e-4), int(12 * 1852 / 3600 / 0.01)) + b"\x00\x00\x00"
+                    + struct.pack("<Hh", 0xFFFF, 0) + bytes([0x01, 0, 0]))
+        for part in fast_frames(129038, 43, position, 4) + fast_frames(129809, 43, bytes([24]) + struct.pack("<I", 366123456)
+                                                                          + b"NAVE AMICA@@@@@@@@@@" + b"\x00", 5):
+            await device.send(part)
+        await wait_for(lambda: all(values[n].is_good for n in ("Name", "Sog", "Dist")))
+        assert values["Name"].value == "NAVE AMICA" and values["Sog"].value == pytest.approx(12.0, abs=0.01)
+        assert values["Cls"].value == "B" and values["Dist"].value == pytest.approx(3.0, abs=0.01)
+        assert values["Status"].value == 1
+    finally:
+        await source.stop()
