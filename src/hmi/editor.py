@@ -51,6 +51,7 @@ from scada_core.models import TagDefinition
 from scada_core.registry import TagRegistry
 
 from .graphics import IMAGE_FILTER, project_relative
+from .page_lock import MIN_LENGTH, hash_password
 from .params import is_param_ref
 from .project import MAX_PAGE_SIZE, MIN_PAGE_SIZE, PAGE_FITS, SCALE_LABELS, SCALE_MODES, CanvasSpec, HmiProject, PageSpec, WidgetSpec
 from .tag_bus import TagBus
@@ -1362,6 +1363,7 @@ class PageDialog(QDialog):
         self.close_combo = self._macro_combo(macros or {}, page.on_close)
         form.addRow("Macro all'apertura", self.open_combo)
         form.addRow("Macro alla chiusura", self.close_combo)
+        self._build_protection(form)
         self.error_label = QLabel()
         self.error_label.setStyleSheet("color:#e74c3c;")
         self.error_label.hide()
@@ -1372,6 +1374,54 @@ class PageDialog(QDialog):
         form.addRow(buttons)
         self._update_size_info()
         self._update_params_info()
+
+    def _build_protection(self, form: QFormLayout) -> None:
+        """Password d'apertura facoltativa (si salva solo l'hash)."""
+        page = self.page
+        self.protect_check = QCheckBox("Chiedi una password per aprire la pagina")
+        self.protect_check.setChecked(page.protected)
+        form.addRow("Protezione", self.protect_check)
+        self.password_edit = QLineEdit()
+        self.password_confirm = QLineEdit()
+        for edit in (self.password_edit, self.password_confirm):
+            edit.setEchoMode(QLineEdit.EchoMode.Password)
+            edit.setPlaceholderText("lasciare vuoto per non cambiarla" if page.protected else f"almeno {MIN_LENGTH} caratteri")
+        self.lock_spin = QSpinBox()
+        self.lock_spin.setRange(0, 24 * 60)
+        self.lock_spin.setSuffix(" min")
+        self.lock_spin.setSpecialValueText("chiedi ogni volta")
+        self.lock_spin.setValue(page.lock_minutes)
+        self.lock_spin.setToolTip("La pagina resta sbloccata finché è aperta; dopo averla lasciata, per questi minuti.\n"
+                                  "Per un tastierino numerico a schermo usare una password di sole cifre (PIN).")
+        self._protection_rows = [("Password", self.password_edit), ("Ripeti password", self.password_confirm),
+                                 ("Sblocco valido dopo l'uscita", self.lock_spin)]
+        for label, widget in self._protection_rows:
+            form.addRow(label, widget)
+        self.protect_check.toggled.connect(self._update_protection)
+        self._update_protection()
+
+    def _update_protection(self) -> None:
+        on = self.protect_check.isChecked()
+        for _label, widget in self._protection_rows:
+            widget.setEnabled(on)
+
+    def protection_error(self) -> str:
+        if not self.protect_check.isChecked():
+            return ""
+        first, second = self.password_edit.text(), self.password_confirm.text()
+        if not first and not second:
+            return "" if self.page.protected else "Inserire la password della pagina"
+        if first != second:
+            return "Le due password non coincidono"
+        if len(first) < MIN_LENGTH:
+            return f"La password deve avere almeno {MIN_LENGTH} caratteri"
+        return ""
+
+    def _protection_values(self) -> tuple[str | None, int]:
+        if not self.protect_check.isChecked():
+            return None, self.page.lock_minutes
+        password = self.password_edit.text()
+        return (hash_password(password) if password else self.page.password), self.lock_spin.value()
 
     def _update_params_info(self) -> None:
         popup = self.popup_check.isChecked()
@@ -1450,12 +1500,24 @@ class PageDialog(QDialog):
         changed = changed or values != current
         (page.title, page.background, page.background_image, page.background_fit, page.width, page.height, page.scale,
          page.on_open, page.on_close, page.popup) = values
+        error = self.protection_error()
+        if error:
+            raise ValueError(error)
+        protection = self._protection_values()
+        if protection != (page.password, page.lock_minutes):
+            page.password, page.lock_minutes = protection
+            changed = True
         return changed
 
     def accept(self) -> None:
         title, color = self.title_edit.text().strip(), self.color_edit.text()
         if not title or (color and not QColor(color).isValid()):
             self.error_label.setText("Titolo vuoto" if not title else f"Colore {color!r} non valido")
+            self.error_label.show()
+            return
+        error = self.protection_error()
+        if error:
+            self.error_label.setText(error)
             self.error_label.show()
             return
         super().accept()

@@ -16,7 +16,7 @@
 
   const state = {
     csrf: "", user: "", role: "", ws: null, project: null, pages: {}, tags: {}, macros: {}, recipes: {},
-    values: {}, alarms: [], page: "", views: [], popups: {}, runs: new Set(), pending: {}, nextId: 1,
+    values: {}, alarms: [], page: "", views: [], popups: {}, runs: new Set(), pending: {}, quiet: new Set(), nextId: 1,
     lastActivity: 0, activitySent: 0, retry: 0, closedByServer: false, blinkOn: true,
   };
 
@@ -227,11 +227,12 @@
     };
   }
 
-  function send(command) {
+  function send(command, quiet) {   // quiet: nessun avviso se il comando è rifiutato
     return new Promise((resolve) => {
-      if (!state.ws || state.ws.readyState !== 1) { toast("Non collegato", true); resolve(false); return; }
+      if (!state.ws || state.ws.readyState !== 1) { if (!quiet) toast("Non collegato", true); resolve(false); return; }
       const id = state.nextId++;
       state.pending[id] = resolve;
+      if (quiet) state.quiet.add(id);
       state.ws.send(JSON.stringify({ type: "command", id, ...command }));
       setTimeout(() => { if (state.pending[id]) { delete state.pending[id]; resolve(false); } }, 15000);
     });
@@ -275,7 +276,8 @@
       case "result": {
         const resolve = state.pending[msg.id];
         delete state.pending[msg.id];
-        if (!msg.ok) toast(msg.error || "Comando rifiutato", true);
+        const quiet = state.quiet.delete(msg.id);
+        if (!msg.ok && !quiet) toast(msg.error || "Comando rifiutato", true);
         if (resolve) resolve(msg.ok ? msg : false);   // la risposta (vera) porta gli eventuali dati
         break;
       }
@@ -296,6 +298,7 @@
     state.recipes = project.recipes || {};
     state.pages = {};
     for (const page of project.pages) state.pages[page.id] = page;
+    $("lock-all").classList.toggle("hidden", !project.pages.some((p) => p.protected));
     $("project-name").textContent = project.name || "scada-lite";
     document.title = `${project.name || "scada-lite"} — accesso remoto`;
     const select = $("page-select");
@@ -303,7 +306,7 @@
     for (const page of project.pages.filter((p) => !p.popup)) {
       const option = el("option", "", select);
       option.value = page.id;
-      option.textContent = page.title;
+      option.textContent = page.protected ? `🔒 ${page.title}` : page.title;
     }
     const remembered = sessionStorage.getItem("page");
     const first = project.pages.find((p) => !p.popup);
@@ -313,9 +316,102 @@
 
   $("page-select").addEventListener("change", (event) => showPage(event.target.value));
 
-  function showPage(id) {
+  // ---- pagine protette: il server manda gli oggetti solo dopo la password ----------------------
+  function lockedCopy(page) { return { ...page, widgets: [], background_image: "", locked: true }; }
+
+  function leavePage(id) {   // il server conta da qui i minuti di sblocco; qui si dimenticano gli oggetti
     const page = state.pages[id];
+    if (!page || !page.protected || page.locked) return;
+    state.pages[id] = lockedCopy(page);
+    send({ action: "page_left", page: id }, true);
+  }
+
+  function lockPanel(parent, pageId, title, onUnlock, onCancel) {
+    const box = el("div", "lock-box", parent);
+    el("div", "lock-title", box).textContent = `🔒 ${title}`;
+    el("div", "lock-hint", box).textContent = "Inserire la password per aprire la pagina";
+    const input = el("input", "lock-input", box);
+    input.type = "password";
+    input.autocomplete = "off";
+    input.setAttribute("aria-label", "Password della pagina");
+    const pad = el("div", "lock-pad", box);
+    for (const key of ["7", "8", "9", "4", "5", "6", "1", "2", "3", "C", "0", "⌫"]) {
+      const b = el("button", "lock-key", pad);
+      b.type = "button";
+      b.textContent = key;
+      b.addEventListener("click", () => {
+        input.value = key === "C" ? "" : key === "⌫" ? input.value.slice(0, -1) : input.value + key;
+        input.focus();
+      });
+    }
+    const buttons = el("div", "lock-buttons", box);
+    if (onCancel) {
+      const cancel = el("button", "secondary", buttons);
+      cancel.type = "button";
+      cancel.textContent = "Annulla";
+      cancel.addEventListener("click", onCancel);
+    }
+    const ok = el("button", "", buttons);
+    ok.type = "button";
+    ok.textContent = "Sblocca";
+    const error = el("div", "lock-error", box);
+    error.setAttribute("role", "alert");
+    const submit = async () => {
+      if (!input.value) return;
+      ok.disabled = true;
+      const result = await send({ action: "unlock", page: pageId, password: input.value }, true);
+      ok.disabled = false;
+      input.value = "";
+      if (result && result.page) onUnlock(result.page);
+      else { error.textContent = result === false ? "Password errata o troppi tentativi: riprovare" : ""; input.focus(); }
+    };
+    ok.addEventListener("click", submit);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); if (e.key === "Escape" && onCancel) onCancel(); });
+    setTimeout(() => input.focus(), 0);
+    return box;
+  }
+
+  async function unlockSilently(id) {   // ancora sbloccata sul server (minuti dopo l'uscita, progetto ricaricato)?
+    const result = await send({ action: "unlock", page: id, password: "" }, true);
+    if (result && result.page) { state.pages[id] = result.page; return true; }
+    return false;
+  }
+
+  function showLock(id) {
+    const page = state.pages[id];
+    const container = $("page");
+    container.textContent = "";
+    container.style.background = "transparent";
+    container.style.backgroundImage = "none";
+    const overlay = el("div", "lock-overlay", $("viewport"));
+    lockPanel(overlay, id, page.title, (unlocked) => {
+      state.pages[id] = unlocked;
+      if (state.page === id) showPage(id);
+    }, null);
+  }
+
+  $("lock-all").addEventListener("click", async () => {
+    await send({ action: "lock_all" }, true);
+    for (const id of Object.keys(state.pages)) if (state.pages[id].protected) state.pages[id] = lockedCopy(state.pages[id]);
+    for (const [pid, popup] of Object.entries(state.popups)) if (state.pages[popup.page] && state.pages[popup.page].protected) removePopup(pid, true);
+    if (state.page) showPage(state.page);
+    toast("Pagine protette bloccate", false);
+  });
+
+  async function showPage(id) {
+    let page = state.pages[id];
     if (!page || page.popup) return;
+    if (state.page && state.page !== id) leavePage(state.page);
+    for (const overlay of document.querySelectorAll(".lock-overlay")) overlay.remove();
+    if (page.locked) {
+      state.page = id;
+      $("page-select").value = id;
+      for (const view of state.views.filter((v) => !v.popup)) view.destroy();
+      state.views = state.views.filter((v) => v.popup);
+      if (!(await unlockSilently(id))) { if (state.page === id) showLock(id); return; }
+      if (state.page !== id) return;
+      page = state.pages[id];
+    }
     state.page = id;
     sessionStorage.setItem("page", id);
     $("page-select").value = id;
@@ -380,10 +476,24 @@
   }, 500);
 
   // ---- pop-up ------------------------------------------------------------------------------------
-  function openPopup(msg) {
+  async function openPopup(msg) {
     if (state.popups[msg.id]) { state.popups[msg.id].node.style.zIndex = String(41 + state.nextId++); return; }
-    const page = state.pages[msg.page];
+    let page = state.pages[msg.page];
     if (!page) return;
+    if (page.locked && !(await unlockSilently(page.id))) {
+      const back = el("div", "dialog lock-dialog", document.body);
+      const cancel = () => {
+        back.remove();
+        if (state.ws && state.ws.readyState === 1) state.ws.send(JSON.stringify({ type: "command", id: state.nextId++, action: "popup_closed", popup: msg.id }));
+      };
+      lockPanel(back, page.id, msg.title || page.title, (unlocked) => {
+        back.remove();
+        state.pages[page.id] = unlocked;
+        openPopup(msg);
+      }, cancel);
+      return;
+    }
+    page = state.pages[msg.page];
     const node = el("div", "popup", $("popups"));
     const head = el("div", "popup-head", node);
     el("span", "", head).textContent = msg.title || page.title;
@@ -409,7 +519,7 @@
     node.style.left = Math.max(8, viewport.left + (viewport.width - page.width * scale) / 2 + count * 24) + "px";
     node.style.top = Math.max(48, viewport.top + (viewport.height - page.height * scale - 32) / 2 + count * 24) + "px";
     node.style.zIndex = String(41 + state.nextId++);
-    state.popups[msg.id] = { node, views };
+    state.popups[msg.id] = { node, views, page: page.id };
     close.addEventListener("click", () => removePopup(msg.id, true));
     node.addEventListener("pointerdown", () => { node.style.zIndex = String(41 + state.nextId++); });
     node.addEventListener("keydown", (e) => { if (e.key === "Escape") removePopup(msg.id, true); });
@@ -424,6 +534,10 @@
     for (const view of popup.views) view.destroy();
     state.views = state.views.filter((v) => v.popup !== id);
     popup.node.remove();
+    const page = state.pages[popup.page];
+    if (page && page.protected && !Object.values(state.popups).some((p) => p.page === popup.page)) {
+      state.pages[popup.page] = lockedCopy(page);   // il server conta i minuti alla chiusura (popup_closed)
+    }
     if (notify && state.ws && state.ws.readyState === 1) {
       state.ws.send(JSON.stringify({ type: "command", id: state.nextId++, action: "popup_closed", popup: id }));
     }

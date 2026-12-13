@@ -119,3 +119,16 @@ input, select { font:inherit; color:var(--text); background:#141a1f; border:1px 
 .viewer-table th:nth-child(3) { text-align:right; }
 .viewer-table td.bad { color:#e67e22; }
 .viewer-status { margin:0; color:var(--muted); font-size:12px; }
+
+/* pagine protette da password */
+.lock-overlay { position:absolute; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; background:var(--bg); }
+.lock-dialog .lock-box { background:var(--panel); border:1px solid #56606b; border-radius:8px; padding:18px; }
+.lock-box { display:flex; flex-direction:column; align-items:center; gap:10px; }
+.lock-title { font-size:20px; font-weight:bold; text-align:center; }
+.lock-hint { color:#aab4be; }
+.lock-input { width:204px; font-size:20px; text-align:center; padding:6px; }
+.lock-pad { display:grid; grid-template-columns:repeat(3, 60px); gap:8px; }
+.lock-key { height:56px; font-size:20px; }
+.lock-buttons { display:flex; gap:8px; width:196px; }
+.lock-buttons button { flex:1; height:48px; }
+.lock-error { color:#e74c3c; min-height:1.2em; text-align:center; }

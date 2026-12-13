@@ -531,6 +531,34 @@ sola pop-up «Motore» e la macro che la apre le passa i tag del motore scelto.
 - **Controlli:** la verifica del progetto segnala i parametri non passati e i tag inesistenti
   dopo la sostituzione.
 
+**Pagine protette da password.** Per riservare un'area dell'impianto a personale
+specializzato: *Proprietà pagina → Protezione → Chiedi una password per aprire la pagina*. Le opzioni:
+- password (almeno 4 caratteri; di sole cifre per usarla con il tastierino a schermo dei pannelli touch);
+- *Sblocco valido dopo l'uscita*: per quanti minuti, lasciata la pagina, non si richiede
+  la password. Il valore predefinito è 5; *chiedi ogni volta* = 0.
+
+Funzionamento:
+- **Scheda e pagina bloccata:** la scheda è segnata con 🔒. In esercizio la pagina mostra la
+  richiesta di password, con il tastierino, al posto del contenuto. La macro d'apertura parte
+  solo dopo lo sblocco.
+- **Pop-up protette:** la password è chiesta in una finestra prima dell'apertura.
+- **Blocca subito tutto:** *Visualizza → Blocca pagine protette* (Ctrl+L), per esempio a fine turno.
+- **Tentativi sbagliati:** dopo 5 tentativi errati di fila si attende 60 s. Sblocchi e
+  tentativi sono nel log dell'HMI.
+- **Salvataggio:** nel progetto si salva solo l'hash della password (PBKDF2-SHA256 con sale).
+  Una password scritta in chiaro nel file del progetto è rifiutata al caricamento.
+- **Password di modifica:** *Impostazioni → Password della modalità modifica…* (in modifica)
+  protegge l'ingresso in modalità modifica e *File → Apri progetto*. Senza di essa chiunque
+  potrebbe entrare in modifica e togliere la protezione alle pagine. Si salva con il progetto.
+- **Accesso remoto:** le pagine protette chiedono la stessa password anche nel browser. Il server
+  manda gli oggetti della pagina e accetta i suoi comandi solo dopo lo sblocco, che vale per
+  quel solo utente. Tentativi e sblocchi sono in `remote_audit.log` (`page_unlock`).
+- **Limiti:**
+  - la protezione riguarda le pagine e i loro comandi, non i dati;
+  - i valori dei tag restano consultabili con *Log e storico*;
+  - chi ha accesso ai file del PC può modificare il progetto;
+  - le immagini delle pagine protette restano scaricabili dall'accesso remoto, a chi ne conosce il nome.
+
 **Storico dei trend.** All'apertura un trend mostra i valori ricevuti dall'avvio dell'HMI
 (fino a 20 000 campioni per tag) e chiede a MariaDB i dati più vecchi della tabella `tag_log`,
 in un thread separato. Oltre ~1200 punti per serie i dati vengono mediati per intervalli di
@@ -700,7 +728,7 @@ disattiva (dati simulati) e l'HMI lo segnala in rosso; l'editor non crea pagine 
 ## Test
 
 ```bash
-pytest                    # 319 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 327 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 

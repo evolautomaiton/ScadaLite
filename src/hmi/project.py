@@ -52,6 +52,7 @@ from scada_core.errors import ConfigError
 from scada_core.registry import TagRegistry
 
 from .macros import MacroSpec
+from .page_lock import DEFAULT_LOCK_MINUTES, is_password_hash
 from .recipes import RecipeSpec
 from .params import is_param_ref, param_names, substitute
 
@@ -206,6 +207,12 @@ class PageSpec:
     on_open: str | None = None               # macro eseguita all'apertura della pagina
     on_close: str | None = None              # macro eseguita lasciando la pagina
     popup: bool = False                      # finestra pop-up (in primo piano, con parametri)
+    password: str | None = None              # hash della password d'apertura (page_lock); None = libera
+    lock_minutes: int = DEFAULT_LOCK_MINUTES # dopo averla lasciata resta sbloccata per… (0 = chiedi sempre)
+
+    @property
+    def protected(self) -> bool:
+        return bool(self.password)
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"id": self.id, "title": self.title}
@@ -226,8 +233,30 @@ class PageSpec:
             data["on_open"] = self.on_open
         if self.on_close:
             data["on_close"] = self.on_close
+        if self.password:
+            data["password"] = self.password
+            data["lock_minutes"] = self.lock_minutes
         data["widgets"] = [w.to_dict() for w in self.widgets]
         return data
+
+
+def _password_hash(value: Any, where: str) -> str | None:
+    """Solo hash creati dall'HMI: una password scritta in chiaro nel file non è accettata."""
+    if value in (None, ""):
+        return None
+    if not is_password_hash(value):
+        raise ConfigError(f"{where}: password non valida (va impostata dall'HMI, non scritta nel file)")
+    return str(value)
+
+
+def _lock_minutes(value: Any, where: str) -> int:
+    if value in (None, ""):
+        return DEFAULT_LOCK_MINUTES
+    try:
+        minutes = int(value)
+    except (TypeError, ValueError):
+        raise ConfigError(f"{where}: lock_minutes {value!r} non valido") from None
+    return max(0, min(minutes, 24 * 60))
 
 
 MIN_PAGE_SIZE = 100
@@ -263,6 +292,7 @@ class HmiProject:
     path: Path | None = None
     macros: list[MacroSpec] = field(default_factory=list)
     recipes: list[RecipeSpec] = field(default_factory=list)
+    edit_password: str | None = None         # hash della password per la modalità modifica
 
     # ---- I/O ----------------------------------------------------------------
     @classmethod
@@ -316,6 +346,8 @@ class HmiProject:
                     on_open=page_data.get("on_open") or None,
                     on_close=page_data.get("on_close") or None,
                     popup=_flag(page_data.get("popup", False)),
+                    password=_password_hash(page_data.get("password"), f"{source}: pagina {page_id!r}"),
+                    lock_minutes=_lock_minutes(page_data.get("lock_minutes"), f"{source}: pagina {page_id!r}"),
                 )
             )
         if not pages:
@@ -332,7 +364,8 @@ class HmiProject:
             if any(r.id == recipe.id for r in recipes):
                 raise ConfigError(f"{source}: id ricetta duplicato {recipe.id!r}")
             recipes.append(recipe)
-        return cls(name=str(data.get("name", "HMI")), pages=pages, canvas=canvas, macros=macros, recipes=recipes)
+        return cls(name=str(data.get("name", "HMI")), pages=pages, canvas=canvas, macros=macros, recipes=recipes,
+                   edit_password=_password_hash(data.get("edit_password"), f"{source}: password di modifica"))
 
     def to_dict(self) -> dict[str, Any]:
         data = {
@@ -351,6 +384,8 @@ class HmiProject:
             data["macros"] = [m.to_dict() for m in self.macros]
         if self.recipes:
             data["recipes"] = [r.to_dict() for r in self.recipes]
+        if self.edit_password:
+            data["edit_password"] = self.edit_password
         return data
 
     def save(self, path: str | Path | None = None) -> Path:

@@ -31,7 +31,9 @@ from PySide6.QtWidgets import (
     QFrame,
     QGraphicsScene,
     QGraphicsView,
+    QInputDialog,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -60,6 +62,8 @@ from .log_viewer import LogSettingsDialog, LogViewerDialog
 from .recipe_ui import LoadRecipeDialog, RecipeEditorDialog, SaveRecipeDialog
 from .recipes import RecipeError, RecipeStore, collect_values, prepare_writes
 from .macro_engine import MacroEngine, run_key
+from .page_lock import DEFAULT_LOCK_MINUTES, MIN_LENGTH, UnlockTracker, hash_password, verify_password
+from .page_lock_ui import LockScreen, PasswordDialog
 from .params import params_key, substitute, substitute_text
 from .project import HmiProject, PageSpec, WidgetSpec
 from .tag_bus import TagBus
@@ -451,8 +455,21 @@ class PageHost(QStackedWidget):
         )
         self.addWidget(self.scroll)
         self.addWidget(self.view)
+        self.lock_screen = LockScreen(canvas.page.title)
+        self.addWidget(self.lock_screen)
         self._proxy = None
         self.mode = "none"
+        self.locked = False
+
+    def set_locked(self, locked: bool) -> None:
+        """Pagina protetta non sbloccata: al posto della pagina la richiesta di password."""
+        self.locked = locked
+        if locked:
+            self.lock_screen.set_title(self.canvas.page.title)
+            self.lock_screen.reset()
+            self.setCurrentWidget(self.lock_screen)
+        else:
+            self.update_mode()
 
     @property
     def scaled(self) -> bool:
@@ -463,6 +480,11 @@ class PageHost(QStackedWidget):
         canvas = self.canvas
         mode = "none" if canvas.edit_mode else canvas.project.page_scale(canvas.page)
         self.mode = mode
+        if self.locked:
+            mode = "locked"
+        if mode == "locked":
+            self.setCurrentWidget(self.lock_screen)
+            return
         if mode == "none":
             if self._proxy is not None:
                 self._proxy.setWidget(None)
@@ -569,6 +591,9 @@ class MainWindow(QMainWindow):
         self._on_tags_saved = on_tags_saved
         self._subscribe_tags = subscribe_tags
         self.popups: dict[tuple[str, str], PopupWindow] = {}
+        self.unlocks = UnlockTracker()        # pagine protette sbloccate su questo pannello
+        self._shown_page: str | None = None
+        self.edit_mode_active = False
         self.alarms = AlarmManager(bus, registry, self)
         self._dirty = False
         self._rebuilding = False
@@ -649,6 +674,7 @@ class MainWindow(QMainWindow):
         self.alarms_action.setShortcut(QKeySequence("F8"))
         view_menu.addAction(self.alarms_action)
         self._add_action(view_menu, "&Log e storico…", QKeySequence("F9"), lambda: self.open_log_viewer("log"))
+        self.lock_action = self._add_action(view_menu, "&Blocca pagine protette", QKeySequence("Ctrl+L"), self.lock_pages)
         view_menu.addSeparator()
         self.fullscreen_action = self._add_action(view_menu, "Schermo &intero", QKeySequence("F11"), self.set_fullscreen)
         self.fullscreen_action.setCheckable(True)
@@ -674,6 +700,8 @@ class MainWindow(QMainWindow):
         settings_menu = self.menuBar().addMenu("&Impostazioni")
         self.log_settings_action = self._add_action(settings_menu, "Cartella e opzioni dei &log…", QKeySequence(),
                                                     self.open_log_settings)
+        self.edit_password_action = self._add_action(settings_menu, "&Password della modalità modifica…", QKeySequence(),
+                                                     self.set_edit_password)
 
         page_menu = self.menuBar().addMenu("&Pagina")
         self.new_page_action = self._add_action(page_menu, "&Nuova pagina…", QKeySequence("Ctrl+T"), self.new_page)
@@ -758,6 +786,7 @@ class MainWindow(QMainWindow):
 
     def _build_pages(self) -> None:
         self.close_popups()
+        self._shown_page = None
         self._rebuilding = True   # svuotare e riempire le schede non conta come cambio di pagina
         for canvas in self.canvases:
             canvas.detach()
@@ -771,6 +800,7 @@ class MainWindow(QMainWindow):
         for problem in self.project.validate(self.registry, WIDGET_TYPES):
             logger.warning("Progetto HMI: {}", problem)
         self.edit_action.setChecked(False)
+        self.edit_mode_active = False
         self.palette_dock.hide()
         self.edit_toolbar.hide()
         self.macro_engine.active = True
@@ -797,6 +827,8 @@ class MainWindow(QMainWindow):
         index = len(self.canvases) if index is None else index
         self.canvases.insert(index, canvas)
         self.tabs.insertTab(index, host, self._tab_title(page))
+        host.lock_screen.unlock_requested.connect(lambda pw, c=canvas: self._unlock_from_screen(c, pw))
+        host.locked = self._needs_unlock(page)
         host.update_mode()
         return canvas
 
@@ -828,7 +860,8 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _tab_title(page: PageSpec) -> str:
-        return f"{page.title}  ⧉" if page.popup else page.title
+        title = f"🔒 {page.title}" if page.protected else page.title
+        return f"{title}  ⧉" if page.popup else title
 
     def _update_tabs(self) -> None:
         """Le pagine pop-up hanno una scheda solo in modifica; in esercizio si aprono come finestre."""
@@ -863,6 +896,8 @@ class MainWindow(QMainWindow):
         params = {str(k): v for k, v in (params or {}).items()}
         key = (page.id, params_key(params))
         popup = self.popups.get(key)
+        if popup is None and not self.ask_page_password(page):
+            return False
         if popup is None:
             canvas = PageCanvas(page, self.project, self.bus, self.registry, params)
             popup = PopupWindow(canvas, self)
@@ -898,6 +933,8 @@ class MainWindow(QMainWindow):
             popup.close()
 
     def _popup_closed(self, popup: PopupWindow) -> None:
+        if popup.page.protected and not any(p is not popup and p.page.id == popup.page.id for p in self.popups.values()):
+            self.unlocks.left(popup.page.id, popup.page.lock_minutes)
         if self.popups.get(popup.key) is popup:
             del self.popups[popup.key]
         page = popup.page
@@ -998,7 +1035,7 @@ class MainWindow(QMainWindow):
         return True
 
     def open_project_dialog(self) -> None:
-        if not self.license.editor or not self._confirm_discard():
+        if not self.license.editor or not self._check_edit_password() or not self._confirm_discard():
             return
         start = str(self.project.path.parent) if self.project.path else ""
         path, _ = QFileDialog.getOpenFileName(self, "Apri progetto HMI", start, "Progetto HMI (*.json *.yaml *.yml)")
@@ -1038,6 +1075,12 @@ class MainWindow(QMainWindow):
             self.edit_action.setChecked(False)
             self.statusBar().showMessage("Modifica non disponibile: licenza Runtime (solo esecuzione)", 6000)
             return
+        if enabled and not self.edit_mode_active and not self._check_edit_password():
+            self.edit_action.setChecked(False)
+            return
+        if not enabled and self.edit_mode_active and self.project.edit_password:
+            self.unlocks.left("__modifica__", DEFAULT_LOCK_MINUTES)
+        self.edit_mode_active = enabled
         self.macro_engine.active = not enabled   # in modifica eventi e macro di pagina non partono
         if enabled:
             self.close_popups()
@@ -1049,6 +1092,13 @@ class MainWindow(QMainWindow):
         self.palette_dock.setVisible(enabled)
         self.edit_toolbar.setVisible(enabled)
         self.tabs.setMovable(enabled)  # in modifica le schede si riordinano trascinandole
+        for canvas in self.canvases:   # in modifica tutte le pagine sono visibili; in esercizio si ribloccano
+            host = self.host(canvas)
+            locked = self._needs_unlock(canvas.page) and canvas is self.current_canvas
+            if host.locked != locked:
+                host.set_locked(locked)
+        if not enabled:
+            self._on_tab_changed()
         self._update_edit_actions()
         self.statusBar().showMessage(
             "Modalità modifica: trascina gli oggetti dalla palette; doppio click o tasto destro su un oggetto"
@@ -1104,6 +1154,8 @@ class MainWindow(QMainWindow):
             self.remote_action.setEnabled(self.admin_mode and self.tag_config is not None)
         if hasattr(self, "log_settings_action"):
             self.log_settings_action.setEnabled(self.admin_mode and self.tag_config is not None)
+        if hasattr(self, "edit_password_action"):
+            self.edit_password_action.setEnabled(self.edit_mode)
         if hasattr(self, "page_actions"):
             index = self.tabs.currentIndex()
             for action in self.page_actions:
@@ -1152,9 +1204,117 @@ class MainWindow(QMainWindow):
 
     # ---- macro ----------------------------------------------------------------
     def _on_tab_changed(self) -> None:
-        if not self._rebuilding:
-            canvas = self.current_canvas
-            self.macro_engine.page_shown(canvas.page.id if canvas else None)
+        if self._rebuilding:
+            return
+        canvas = self.current_canvas
+        page_id = canvas.page.id if canvas else None
+        if self._shown_page and self._shown_page != page_id:
+            self._page_left(self._shown_page)
+        self._shown_page = page_id
+        if canvas is not None and self._needs_unlock(canvas.page):
+            self.host(canvas).set_locked(True)
+            self.macro_engine.page_shown(None)   # macro d'apertura solo dopo lo sblocco
+            return
+        if canvas is not None and self.host(canvas).locked:
+            self.host(canvas).set_locked(False)
+        self.macro_engine.page_shown(page_id)
+
+    # ---- pagine protette ---------------------------------------------------------
+    def _needs_unlock(self, page: PageSpec) -> bool:
+        return page.protected and not self.edit_mode and not self.unlocks.is_unlocked(page.id)
+
+    def _page_left(self, page_id: str) -> None:
+        page = self.project.page(page_id)
+        if page is None or not page.protected:
+            return
+        self.unlocks.left(page_id, page.lock_minutes)
+        canvas = next((c for c in self.canvases if c.page.id == page_id), None)
+        if canvas is not None and self._needs_unlock(page):
+            self.host(canvas).set_locked(True)   # già coperta se ci si torna
+
+    def try_unlock(self, page: PageSpec, password: str) -> str:
+        """Verifica la password di una pagina: "" se sbloccata, altrimenti il messaggio."""
+        message = self.unlocks.attempt(page.id, password, page.password)
+        if message:
+            logger.warning("Pagina protetta {}: sblocco non riuscito ({})", page.id, message)
+        else:
+            logger.info("Pagina protetta {} sbloccata", page.id)
+        return message
+
+    def _unlock_from_screen(self, canvas: PageCanvas, password: str) -> None:
+        message = self.try_unlock(canvas.page, password)
+        host = self.host(canvas)
+        if message:
+            host.lock_screen.show_error(message)
+            return
+        host.set_locked(False)
+        if canvas is self.current_canvas:
+            self.macro_engine.page_shown(canvas.page.id)
+
+    def lock_pages(self) -> None:
+        """Blocca subito tutte le pagine protette (fine turno, pannello lasciato incustodito)."""
+        self.unlocks.lock_all()
+        for popup in list(self.popups.values()):
+            if popup.page.protected:
+                popup.close()
+        if not self.edit_mode:
+            for canvas in self.canvases:
+                if canvas.page.protected:
+                    self.host(canvas).set_locked(True)
+            current = self.current_canvas
+            if current is not None and current.page.protected:
+                self.macro_engine.page_shown(None)
+        logger.info("Pagine protette bloccate")
+        self.statusBar().showMessage("Pagine protette bloccate", 4000)
+
+    def ask_page_password(self, page: PageSpec) -> bool:
+        """Finestra di sblocco (pop-up protette): True se la password è giusta."""
+        if not self._needs_unlock(page):
+            return True
+        dialog = PasswordDialog(page.title, lambda pw: self.try_unlock(page, pw), self)
+        return dialog.exec() == QDialog.DialogCode.Accepted
+
+    def _check_edit_password(self) -> bool:
+        stored = self.project.edit_password
+        if not stored or self.unlocks.is_unlocked("__modifica__"):
+            return True
+
+        def check(password: str) -> str:
+            message = self.unlocks.attempt("__modifica__", password, stored)
+            if message:
+                logger.warning("Modalità modifica: password non accettata ({})", message)
+            return message
+
+        dialog = PasswordDialog("Modalità modifica", check, self, hint="Inserire la password di modifica del progetto")
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return False
+        logger.info("Modalità modifica sbloccata")
+        return True
+
+    def set_edit_password(self) -> bool:
+        """Imposta, cambia o toglie la password della modalità modifica (si salva con il progetto)."""
+        if not self.edit_mode:
+            return False
+        first, ok = QInputDialog.getText(
+            self, "Password della modalità modifica",
+            "Nuova password per entrare in modifica e aprire altri progetti\n"
+            f"(almeno {MIN_LENGTH} caratteri; vuota = nessuna password):", QLineEdit.EchoMode.Password)
+        if not ok:
+            return False
+        if first:
+            second, ok = QInputDialog.getText(self, "Password della modalità modifica", "Ripeti la password:",
+                                              QLineEdit.EchoMode.Password)
+            if not ok:
+                return False
+            if second != first or len(first) < MIN_LENGTH:
+                QMessageBox.warning(self, "Password", "Le password non coincidono" if second != first
+                                    else f"La password deve avere almeno {MIN_LENGTH} caratteri")
+                return False
+        self.project.edit_password = hash_password(first) if first else None
+        self._mark_dirty()
+        self.statusBar().showMessage(("Password di modifica impostata" if first else "Password di modifica tolta")
+                                     + ": salvare il progetto", 8000)
+        return True
 
     def _refresh_macro_buttons(self) -> None:
         running = set(self.macro_engine.runs)

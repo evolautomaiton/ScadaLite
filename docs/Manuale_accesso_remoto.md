@@ -78,6 +78,10 @@ schermo intero.
   - Se un comando chiede conferma, compare una finestra «Conferma / Annulla».
   - Ogni comando viene registrato con il tuo nome.
 - **Finestre pop-up:** si spostano trascinando la barra del titolo e si chiudono con **×**.
+- **Pagine protette (🔒):** al posto della pagina compare la richiesta di password, con un
+  tastierino. Lo sblocco vale solo per te. Lasciata la pagina, la password si richiede dopo
+  qualche minuto (o subito, secondo l'impostazione della pagina). Il pulsante **🔒 Blocca** in
+  alto riblocca tutte le pagine protette. Dopo 5 password errate si deve attendere un minuto.
 - **Esci:** premi **Esci** in alto a destra quando hai finito.
 
 ### Problemi frequenti
@@ -280,3 +284,4 @@ Conviene controllarlo periodicamente, soprattutto per gli eventi `login_failed` 
 - Uscita automatica per inattività.
 - Ruoli separati (vedere / comandare), con i comandi verificati dal server.
 - Registro di tutte le attività.
+- Pagine riservate protette da una password aggiuntiva, verificata dal server.

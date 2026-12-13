@@ -27,6 +27,7 @@ from loguru import logger
 from PySide6.QtCore import QObject, QTimer
 
 from hmi.macro_engine import MacroEngine
+from hmi.page_lock import UnlockTracker
 from hmi.params import params_key, substitute, substitute_text
 from hmi.project import HmiProject, PageSpec, WidgetSpec
 from hmi.recipes import RecipeError, RecipeStore, clean_name, collect_values, prepare_writes
@@ -81,19 +82,7 @@ def _json_value(value: Any) -> Any:
 def project_payload(project: HmiProject, registry: TagRegistry) -> dict[str, Any]:
     """Progetto per il browser: pagine e oggetti (proprietà normalizzate), nomi e conferme delle
     macro (non i loro passi), descrizione dei tag usati. Niente percorsi del server."""
-    pages = []
-    for page in project.pages:
-        width, height = project.page_size(page)
-        widgets = []
-        for widget in page.widgets:
-            data = widget.to_dict()
-            data["props"] = _normalized_props(widget)
-            widgets.append(data)
-        pages.append({
-            "id": page.id, "title": page.title, "width": width, "height": height, "popup": page.popup,
-            "background": page.background or project.canvas.background, "background_image": page.background_image or "",
-            "background_fit": page.background_fit, "scale": project.page_scale(page), "widgets": widgets,
-        })
+    pages = [page_payload(project, page, widgets=not page.protected) for page in project.pages]
     names = project.tag_names() | {t.name for t in registry.alarm_tags()}
     tags = {}
     for name in sorted(names):
@@ -112,6 +101,24 @@ def project_payload(project: HmiProject, registry: TagRegistry) -> dict[str, Any
         # tutti i tag (per lo storico del «Pulsante log / storico»): nome, descrizione, unità
         "tag_list": [[t.name, t.description, str(t.extra.get("unit", "") or "")] for t in registry],
         "tags": tags,
+    }
+
+
+def page_payload(project: HmiProject, page: PageSpec, *, widgets: bool = True) -> dict[str, Any]:
+    """Una pagina per il browser. Di una pagina protetta, finché non è sbloccata, si mandano
+    solo titolo e dimensioni: oggetti e immagine di sfondo arrivano dopo la password."""
+    width, height = project.page_size(page)
+    items = []
+    for widget in page.widgets if widgets else ():
+        data = widget.to_dict()
+        data["props"] = _normalized_props(widget)
+        items.append(data)
+    return {
+        "id": page.id, "title": page.title, "width": width, "height": height, "popup": page.popup,
+        "background": page.background or project.canvas.background,
+        "background_image": (page.background_image or "") if widgets else "",
+        "background_fit": page.background_fit, "scale": project.page_scale(page), "widgets": items,
+        "protected": page.protected, "locked": page.protected and not widgets,
     }
 
 
@@ -142,6 +149,7 @@ class RemoteClient(QObject):
         self.send = send
         self.popups: dict[str, tuple[str, dict[str, str]]] = {}
         self.held: dict[str, QTimer] = {}
+        self.unlocks = UnlockTracker()    # pagine protette sbloccate da questo utente
         self.engine = MacroEngine(backend.bus, backend.registry, backend.project, self._navigate, self,
                                   open_popup=self._open_popup, close_popup=self._close_popup,
                                   recipe_action=self._macro_recipe)
@@ -178,7 +186,9 @@ class RemoteClient(QObject):
     def _close_popup(self, origin: Any) -> None:
         ids = [origin] if isinstance(origin, str) and origin in self.popups else list(self.popups)
         for popup_id in ids:
-            self.popups.pop(popup_id, None)
+            closed = self.popups.pop(popup_id, None)
+            if closed and not any(pg == closed[0] for pg, _pr in self.popups.values()):
+                self._left(closed[0])
             self.send({"type": "popup_close", "id": popup_id})
 
     def _macro_recipe(self, action: str, recipe_id: str, name: str) -> str:
@@ -209,7 +219,28 @@ class RemoteClient(QObject):
                 raise CommandError("una pop-up si apre solo dal progetto")
         if page is None:
             raise CommandError("pagina inesistente")
+        if page.protected and not self.unlocks.is_unlocked(page.id):
+            raise CommandError("pagina protetta: inserire la password")
         return page, params, popup_id
+
+    def _unlock(self, msg: dict[str, Any]) -> dict[str, Any]:
+        page = self.backend.project.page(str(msg.get("page") or ""))
+        if page is None:
+            raise CommandError("pagina inesistente")
+        if page.protected and not self.unlocks.is_unlocked(page.id):   # già sbloccata: niente password
+            if not msg.get("password"):     # verifica silenziosa del browser: non è un tentativo
+                raise CommandError("password richiesta")
+            message = self.unlocks.attempt(page.id, str(msg.get("password") or ""), page.password)
+            self.backend.audit_event(self.session, "page_unlock", page=page.id, ok=not message,
+                                     **({"reason": message} if message else {}))
+            if message:
+                raise CommandError(message)
+        return {"ok": True, "page": page_payload(self.backend.project, page)}
+
+    def _left(self, page_id: str) -> None:
+        page = self.backend.project.page(page_id)
+        if page is not None and page.protected:
+            self.unlocks.left(page.id, page.lock_minutes)
 
     def widget(self, page: PageSpec, params: dict[str, str], widget_id: Any) -> WidgetSpec:
         spec = next((w for w in page.widgets if w.id == widget_id), None)
@@ -227,7 +258,17 @@ class RemoteClient(QObject):
     def handle(self, msg: dict[str, Any]) -> dict[str, Any]:
         action = str(msg.get("action") or "")
         if action == "popup_closed":
-            self.popups.pop(str(msg.get("popup") or ""), None)
+            closed = self.popups.pop(str(msg.get("popup") or ""), None)
+            if closed and not any(pg == closed[0] for pg, _pr in self.popups.values()):
+                self._left(closed[0])
+            return {"ok": True}
+        if action == "unlock":
+            return self._unlock(msg)
+        if action == "page_left":
+            self._left(str(msg.get("page") or ""))
+            return {"ok": True}
+        if action == "lock_all":
+            self.unlocks.lock_all()
             return {"ok": True}
         page, params, popup_id = self.context(msg)
         spec = self.widget(page, params, msg.get("widget"))
