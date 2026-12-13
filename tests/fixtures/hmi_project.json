@@ -191,6 +191,37 @@
           "props": {
             "page": "trend"
           }
+        },
+        {
+          "id": "slider_setpoint",
+          "type": "slider",
+          "tag": "Speed_Setpoint",
+          "x": 40,
+          "y": 620,
+          "width": 300,
+          "height": 70,
+          "label": "Setpoint velocità",
+          "props": {
+            "min": 0,
+            "max": 3000,
+            "step": 50
+          }
+        },
+        {
+          "id": "knob_setpoint",
+          "type": "knob",
+          "tag": "Speed_Setpoint",
+          "x": 360,
+          "y": 570,
+          "width": 160,
+          "height": 180,
+          "label": "Setpoint",
+          "props": {
+            "min": 0,
+            "max": 3000,
+            "step": 50,
+            "color": "#f39c12"
+          }
         }
       ]
     },

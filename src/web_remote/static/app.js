@@ -980,6 +980,216 @@
     if (tag) run();
   }
 
+  // ---- slider e manopola: trascinamento relativo, scrittura al rilascio (o continua) ------------
+  function potLimits(s) {
+    let lo = num(prop(s, "min", 0)), hi = num(prop(s, "max", 100)), step = Math.abs(num(prop(s, "step", 1)) ?? 0);
+    if (lo === null || hi === null || hi <= lo) { lo = 0; hi = 100; }
+    if (!(step > 0) || step > hi - lo) step = 0;
+    return { lo, hi, step };
+  }
+  function potSnap(s, v) {
+    const { lo, hi, step } = potLimits(s);
+    v = Math.max(lo, Math.min(hi, v));
+    if (step) v = Math.max(lo, Math.min(hi, Math.round((lo + Math.round((v - lo) / step) * step) * 1e9) / 1e9));
+    return v;
+  }
+  function potentiometer(view, kind) {
+    const s = view.spec, getCtx = canvasFor(view);
+    const canvas = view.node.querySelector("canvas");
+    canvas.style.touchAction = "none";
+    const meta = state.tags[s.tag] || {};
+    const decimals = meta.integer ? 0 : prop(s, "decimals", 0);
+    const vertical = String(prop(s, "orientation", "horizontal")).toLowerCase().startsWith("v");
+    const sweep = Math.min(340, Math.max(90, num(prop(s, "sweep", 270)) ?? 270));
+    const fs = Math.max(6, prop(s, "font_size", 14));
+    const showValue = prop(s, "show_value", true);
+    const cap = caption(s);
+    let preview = null, drag = null, lastSent = 0, pendingSince = 0;
+    const current = () => { const v = good(s.tag); return typeof v === "number" ? v : null; };
+    const shown = () => (preview !== null ? preview : current());
+    const text = (v) => (v === null ? "—" : `${fmt(v, decimals)} ${unitOf(s)}`.trim());
+    const H = 22;
+    const sliderRects = () => {
+      if (vertical) {   // stretto: didascalia e valore su due righe, massimo sopra la corsa
+        const capH = cap ? 16 : 0, head = capH + (showValue ? fs + 6 : 0);
+        return { head, capH, track: { x: 0, y: head + 12 + H / 2, w: s.width, h: Math.max(10, s.height - head - 12 - H - 14) } };
+      }
+      const head = cap || showValue ? fs + 8 : 0;
+      return { head, track: { x: H / 2, y: head, w: Math.max(10, s.width - H), h: Math.max(10, s.height - head - 14) } };
+    };
+    const knobGeo = () => {
+      const capH = cap ? 16 : 0, valH = showValue ? fs + 6 : 0;
+      const size = Math.max(20, Math.min(s.width, s.height - capH - valH) - 8);
+      return { cx: s.width / 2, cy: capH + 4 + size / 2, r: size / 2, capH, valY: capH + size + 6, valH };
+    };
+    const angleFor = (f) => (90 + sweep / 2 - sweep * f) * Math.PI / 180;   // 0 = destra, antiorario
+    const writable = () => canWrite() && meta.writable && !view.node.classList.contains("disabled");
+
+    async function commit(v, ask) {
+      v = potSnap(s, v);
+      if (ask && prop(s, "confirm", false) && !(await confirmDialog(`Impostare ${cap || s.tag} a ${text(v)}?`))) {
+        preview = null; view.update(); return;
+      }
+      preview = v; pendingSince = Date.now(); view.update();
+      if (!(await command(view, "set", { value: v }))) { preview = null; view.update(); }
+    }
+    const local = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      return { x: (e.clientX - rect.left) * s.width / rect.width, y: (e.clientY - rect.top) * s.height / rect.height };
+    };
+    canvas.addEventListener("pointerdown", (e) => {
+      if (!writable() || e.button !== 0) return;
+      canvas.setPointerCapture(e.pointerId);
+      const { lo } = potLimits(s);
+      const p = local(e), base = current() ?? lo;
+      drag = { start: p, base, turned: 0 };
+      if (kind === "knob") { const g = knobGeo(); drag.angle = Math.atan2(g.cy - p.y, p.x - g.cx) * 180 / Math.PI; }
+      preview = potSnap(s, base);
+      view.update();
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const { lo, hi } = potLimits(s), p = local(e);
+      let delta;
+      if (kind === "slider") {
+        const t = sliderRects().track;
+        delta = vertical ? (drag.start.y - p.y) / t.h * (hi - lo) : (p.x - drag.start.x) / t.w * (hi - lo);
+      } else {
+        const g = knobGeo();
+        if (Math.hypot(p.x - g.cx, p.y - g.cy) < g.r * 0.25) delta = drag.turned / sweep * (hi - lo) + (drag.start.y - p.y) / (2 * g.r) * (hi - lo);
+        else {
+          const a = Math.atan2(g.cy - p.y, p.x - g.cx) * 180 / Math.PI;
+          let d = drag.angle - a;
+          d = ((d + 180) % 360 + 360) % 360 - 180;
+          drag.angle = a;
+          drag.turned += d;
+          delta = drag.turned / sweep * (hi - lo);
+        }
+      }
+      const v = potSnap(s, drag.base + delta);
+      if (v !== preview) {
+        preview = v;
+        view.update();
+        if (prop(s, "write_mode", "release") === "continuous" && !prop(s, "confirm", false) && Date.now() - lastSent >= 250) {
+          lastSent = Date.now();
+          command(view, "set", { value: v });
+        }
+      }
+    });
+    const end = () => {
+      if (!drag) return;
+      drag = null;
+      if (preview !== null && preview !== current()) commit(preview, true);
+      else { preview = null; view.update(); }
+    };
+    canvas.addEventListener("pointerup", end);
+    canvas.addEventListener("pointercancel", end);
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    view.draw = () => {
+      if (!drag && preview !== null && (current() === preview || Date.now() - pendingSince > 3000)) preview = null;
+      const ctx = getCtx(), { lo, hi } = potLimits(s), v = shown();
+      const f = v === null ? 0 : Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+      const accent = isStale(s.tag) && preview === null ? STALE : prop(s, "color", "#3fa7ff");
+      const changed = preview !== null && preview !== current();
+      const ticks = Math.max(0, num(prop(s, "ticks", 10)) || 0);
+      canvas.style.cursor = writable() ? "grab" : "default";
+      canvas.title = !canWrite() ? "Il tuo utente può solo visualizzare" : "";
+      ctx.textBaseline = "middle";
+      if (kind === "slider") {
+        const { head, capH, track: t } = sliderRects();
+        if (vertical) {
+          ctx.textAlign = "center";
+          if (cap) { ctx.fillStyle = MUTED; ctx.font = "12px system-ui, sans-serif"; ctx.fillText(cap, s.width / 2, capH / 2); }
+          if (showValue) {
+            ctx.fillStyle = changed ? "#f5b041" : TEXT; ctx.font = `bold ${fs}px system-ui, sans-serif`;
+            ctx.fillText(text(v), s.width / 2, capH + (head - capH) / 2);
+          }
+        } else {
+          if (cap) { ctx.fillStyle = MUTED; ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "left"; ctx.fillText(cap, 0, head / 2); }
+          if (showValue) {
+            ctx.fillStyle = changed ? "#f5b041" : TEXT; ctx.font = `bold ${fs}px system-ui, sans-serif`;
+            ctx.textAlign = cap ? "right" : "center"; ctx.fillText(text(v), cap ? s.width : s.width / 2, head / 2);
+          }
+        }
+        const th = 8;
+        let groove, pos, fill;
+        if (vertical) {
+          const cx = t.x + t.w / 2;
+          groove = [cx - th / 2, t.y, th, t.h];
+          pos = [cx, t.y + t.h - t.h * f];
+          fill = [groove[0], pos[1], th, t.y + t.h - pos[1]];
+        } else {
+          const cy = t.y + t.h / 2;
+          groove = [t.x, cy - th / 2, t.w, th];
+          pos = [t.x + t.w * f, cy];
+          fill = [groove[0], groove[1], pos[0] - t.x, th];
+        }
+        roundRect(ctx, ...groove, 4); ctx.fillStyle = "#141a1f"; ctx.fill(); ctx.strokeStyle = "#39424c"; ctx.lineWidth = 1; ctx.stroke();
+        if (ticks) {
+          ctx.strokeStyle = "#56606b"; ctx.beginPath();
+          for (let i = 0; i <= ticks; i++) {
+            const q = i / ticks, len = i % 5 === 0 ? 9 : 6;
+            if (vertical) { const y = t.y + t.h - t.h * q; ctx.moveTo(groove[0] + th + 4, y); ctx.lineTo(groove[0] + th + len, y); }
+            else { const x = t.x + t.w * q; ctx.moveTo(x, groove[1] + th + 4); ctx.lineTo(x, groove[1] + th + len); }
+          }
+          ctx.stroke();
+        }
+        if (fill[2] > 0 && fill[3] > 0) { roundRect(ctx, ...fill, 4); ctx.fillStyle = accent; ctx.fill(); }
+        if (v !== null) {
+          ctx.beginPath(); ctx.arc(pos[0], pos[1], H / 2, 0, 2 * Math.PI);
+          ctx.fillStyle = "#2c343d"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = drag ? "#ffffff" : "#d0d6dc"; ctx.stroke();
+          ctx.beginPath(); ctx.arc(pos[0], pos[1], H / 5, 0, 2 * Math.PI); ctx.fillStyle = accent; ctx.fill();
+        }
+        ctx.fillStyle = MUTED; ctx.font = "10px system-ui, sans-serif";
+        if (vertical) {
+          ctx.textAlign = "center"; ctx.fillText(fmt(lo, decimals), s.width / 2, s.height - 7);
+          ctx.fillText(fmt(hi, decimals), s.width / 2, head + 6);
+        } else {
+          ctx.textAlign = "left"; ctx.fillText(fmt(lo, decimals), 0, s.height - 7);
+          ctx.textAlign = "right"; ctx.fillText(fmt(hi, decimals), s.width, s.height - 7);
+        }
+      } else {
+        const g = knobGeo(), r = g.r - 4;
+        if (cap) { ctx.fillStyle = MUTED; ctx.font = "12px system-ui, sans-serif"; ctx.textAlign = "center"; ctx.fillText(cap, s.width / 2, 8); }
+        const a0 = angleFor(0);
+        ctx.lineCap = "round"; ctx.lineWidth = 8;
+        ctx.strokeStyle = "#141a1f"; ctx.beginPath(); ctx.arc(g.cx, g.cy, r, -a0, -a0 + sweep * Math.PI / 180); ctx.stroke();
+        if (v !== null && f > 0) { ctx.strokeStyle = accent; ctx.beginPath(); ctx.arc(g.cx, g.cy, r, -a0, -a0 + sweep * f * Math.PI / 180); ctx.stroke(); }
+        ctx.lineCap = "butt";
+        if (ticks) {
+          ctx.strokeStyle = "#56606b"; ctx.lineWidth = 1; ctx.beginPath();
+          for (let i = 0; i <= ticks; i++) {
+            const a = angleFor(i / ticks), r1 = g.r - 14, r2 = g.r - (i % 5 === 0 ? 20 : 17);
+            ctx.moveTo(g.cx + r1 * Math.cos(a), g.cy - r1 * Math.sin(a)); ctx.lineTo(g.cx + r2 * Math.cos(a), g.cy - r2 * Math.sin(a));
+          }
+          ctx.stroke();
+        }
+        const body = g.r - 24;
+        if (body > 6) {
+          ctx.beginPath(); ctx.arc(g.cx, g.cy, body, 0, 2 * Math.PI);
+          ctx.fillStyle = "#2c343d"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = drag ? "#ffffff" : "#56606b"; ctx.stroke();
+          if (v !== null) {
+            const a = angleFor(f);
+            ctx.strokeStyle = accent; ctx.lineWidth = 4; ctx.lineCap = "round"; ctx.beginPath();
+            ctx.moveTo(g.cx + body * 0.25 * Math.cos(a), g.cy - body * 0.25 * Math.sin(a));
+            ctx.lineTo(g.cx + body * 0.85 * Math.cos(a), g.cy - body * 0.85 * Math.sin(a)); ctx.stroke(); ctx.lineCap = "butt";
+          }
+        }
+        ctx.fillStyle = MUTED; ctx.font = "10px system-ui, sans-serif"; ctx.textAlign = "center";
+        for (const [q, label] of [[0, fmt(lo, decimals)], [1, fmt(hi, decimals)]]) {
+          const a = angleFor(q);
+          ctx.fillText(label, g.cx + (g.r + 2) * Math.cos(a), g.cy - (g.r + 2) * Math.sin(a) + 10);
+        }
+        if (showValue) {
+          ctx.fillStyle = changed ? "#f5b041" : TEXT; ctx.font = `bold ${fs}px system-ui, sans-serif`;
+          ctx.fillText(text(v), s.width / 2, g.valY + g.valH / 2);
+        }
+      }
+      ctx.textAlign = "start";
+    };
+  }
+
   function canvasFor(view) {
     const canvas = el("canvas", "", view.node);
     view.resize = () => {
@@ -1235,6 +1445,9 @@
         }
       };
     },
+
+    slider(view) { potentiometer(view, "slider"); },
+    knob(view) { potentiometer(view, "knob"); },
 
     bar_gauge(view) {
       const getCtx = canvasFor(view);

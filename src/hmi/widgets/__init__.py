@@ -12,6 +12,7 @@ from .numeric_display import NumericDisplayWidget
 from .numeric_input import NumericInputWidget
 from .page_button import PageButtonWidget
 from .recipe_button import RecipeButtonWidget
+from .slider import KnobWidget, SliderWidget
 from .shapes import EllipseShape, LineShape, PolygonShape, RectShape, ShapeWidget
 from .text import TextWidget
 from .trend import TrendWidget
@@ -25,10 +26,12 @@ __all__ = [
     "PolygonShape",
     "RectShape",
     "ShapeWidget",
+    "SliderWidget",
     "ButtonWidget",
     "GaugeWidget",
     "HmiWidget",
     "ImageWidget",
+    "KnobWidget",
     "LedWidget",
     "MacroButtonWidget",
     "MultiStateWidget",

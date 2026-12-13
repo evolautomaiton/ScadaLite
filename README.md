@@ -48,7 +48,7 @@ src/
   tag_logger/          politiche periodic/on_change, coda a lotti, MariaDBStore, migrazioni
   web_remote/          accesso remoto: servizio HTTPS (aiohttp), utenti/TOTP/sessioni, client web (PWA)
   hmi/                 TagBus, SourceBridge, finestra, editor, editor dei tag, allarmi, trend, immagini, macro (modello, motore, editor)
-    widgets/           button, led, numeric_display, numeric_input, bar_gauge, gauge, text, image, multistate, shapes (rect, ellipse, polygon, line), trend, page_button, macro_button, recipe_button, viewer_button
+    widgets/           button, led, numeric_display, numeric_input, slider (slider, knob), bar_gauge, gauge, text, image, multistate, shapes (rect, ellipse, polygon, line), trend, page_button, macro_button, recipe_button, viewer_button
 tests/                 pytest (core, OPC UA end-to-end, logger, HMI offscreen)
   fixtures/            copia fissa della configurazione d'esempio usata dai test
 ```
@@ -423,7 +423,19 @@ Con *Pulsanti ▲▼* ai bordi del campo compaiono ▼ e ▲: ogni tocco scrive 
 ± *Passo ▲▼*, entro minimo e massimo; tenendoli premuti si ripetono. I ▲▼ ci sono anche
 nell'accesso remoto (lì per scrivere si usa la tastiera del telefono o del PC).
 
-Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico e barra:
+**Slider e manopola (potenziometri).** *Slider* è un potenziometro lineare, orizzontale o
+verticale; *Manopola* è un potenziometro rotativo (angolo di rotazione regolabile, default 270°).
+Si collegano a un tag numerico scrivibile; proprietà: minimo, massimo (default 0–100), passo
+(0 = nessun arrotondamento), decimali, unità, colore, divisioni della scala, dimensione del valore.
+Il trascinamento è **relativo**: il cursore si sposta di quanto si muove il dito e non salta dove
+si tocca, così un tocco involontario non cambia il valore. La manopola si gira attorno al centro
+(vicino al centro conta lo spostamento verticale). Durante il trascinamento il valore in
+anteprima è arancione; si scrive **al rilascio** oppure, con *Scrittura* = `continuous`, anche
+mentre si trascina (al massimo ogni 250 ms). *Chiedi conferma* chiede conferma prima di scrivere.
+Da tastiera: frecce ± passo, PagSu/PagGiù ± 10 passi, Home/Fine minimo/massimo. Funzionano
+anche nell'accesso remoto, dove il server ricontrolla range e passo.
+
+Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico, slider, manopola e barra:
 
 | Oggetto | Uso |
 |---|---|
@@ -728,7 +740,7 @@ disattiva (dati simulati) e l'HMI lo segnala in rosso; l'editor non crea pagine 
 ## Test
 
 ```bash
-pytest                    # 327 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 334 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 

@@ -41,7 +41,7 @@ from .security import AuditLog, Session
 FLUSH_MS = 250                 # invio dei valori cambiati ai browser
 MOMENTARY_MAX_S = 10.0         # pressione mantenuta da remoto: rilascio forzato dopo…
 PROJECT_CHECK_MS = 5000
-WRITE_TYPES = ("button", "numeric_input")
+WRITE_TYPES = ("button", "numeric_input", "slider", "knob")
 
 
 class CommandError(Exception):
@@ -311,6 +311,8 @@ class RemoteClient(QObject):
             self._write(spec, page, spec.props.get("value", True))
         elif action == "set" and spec.type == "numeric_input":
             self._write(spec, page, self._numeric(spec, msg.get("value")))
+        elif action == "set" and spec.type in ("slider", "knob"):
+            self._write(spec, page, self._potentiometer(spec, msg.get("value")))
         else:
             raise CommandError("azione non valida per l'oggetto")
         return {"ok": True}
@@ -356,6 +358,21 @@ class RemoteClient(QObject):
         if not lo <= number <= hi:
             raise CommandError(f"valore fuori range [{lo:g}, {hi:g}]")
         return number
+
+    def _potentiometer(self, spec: WidgetSpec, raw: Any) -> Any:
+        """Slider e manopola: entro min/max dell'oggetto (default 0..100), arrotondato al passo."""
+        from hmi.widgets.slider import slider_limits, snap
+
+        try:
+            number = float(str(raw).strip().replace(",", "."))
+        except (TypeError, ValueError):
+            raise CommandError(f"{raw!r} non è un numero") from None
+        if not math.isfinite(number):
+            raise CommandError("valore non valido")
+        lo, hi, _step = slider_limits(spec.props)
+        if not lo <= number <= hi:
+            raise CommandError(f"valore fuori range [{lo:g}, {hi:g}]")
+        return snap(number, spec.props)
 
     def _write(self, spec: WidgetSpec, page: PageSpec, value: Any) -> None:
         self.backend.write(str(spec.tag), value, self.session, page=page.id, widget=spec.id)
