@@ -68,6 +68,8 @@ _CONNECTION_FACTORIES: dict[str, Union[str, ConnectionFactory]] = {
     "modbus_rtu": "plc_daemon.modbus:ModbusTagSource.from_connection",
     "can": "plc_daemon.canbus:CanTagSource.from_connection",
     "canopen": "plc_daemon.canbus:CanOpenTagSource.from_connection",
+    "nmea0183": "plc_daemon.nmea0183:Nmea0183TagSource.from_connection",
+    "nmea2000": "plc_daemon.nmea2000:Nmea2000TagSource.from_connection",
 }
 
 

@@ -90,6 +90,17 @@ for spec in load_connections(config):
         print("Modbus-RTU", spec.name, port[6:] if port.lower().startswith("tcp://") else f"serial:{port}")
     elif spec.driver in ("can", "canopen"):
         print("CANopen" if spec.driver == "canopen" else "CAN", spec.name, f"bus:{s.get('interface', '')}:{s.get('channel', '')}")
+    elif spec.driver in ("nmea0183", "nmea2000"):
+        kind = "NMEA-0183" if spec.driver == "nmea0183" else "NMEA-2000"
+        where = str(s.get("port") if spec.driver == "nmea0183" else s.get("channel") or "")
+        if spec.driver == "nmea2000" and str(s.get("interface", "")).lower() != "ydraw":
+            print(kind, spec.name, f"bus:{s.get('interface', '')}:{where}")
+        elif where.lower().startswith("tcp://"):
+            print(kind, spec.name, where[6:].rstrip("/"))
+        elif where.lower().startswith("udp://"):
+            print(kind, spec.name, f"bus:{where}")
+        else:
+            print(kind, spec.name, f"serial:{where}")
 PYEOF
 }
 

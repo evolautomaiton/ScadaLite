@@ -192,7 +192,7 @@ d'ambiente: `PLC_ENDPOINT`, `PLC2_ENDPOINT`, `PLC_USER`, `PLC_PASSWORD`, `DB_HOS
 
 ### Connessioni (`connections.yaml`)
 
-Una voce per PLC (o driver), con `name`, `driver` (`opcua`, `rockwell`, `omron`, `modbus_tcp`, `modbus_rtu`, `can`, `canopen`, `mock`), `description` e le
+Una voce per PLC (o driver), con `name`, `driver` (`opcua`, `rockwell`, `omron`, `modbus_tcp`, `modbus_rtu`, `can`, `canopen`, `nmea0183`, `nmea2000`, `mock`), `description` e le
 impostazioni del driver: per OPC UA `endpoint`, `poll_ms` (intervallo di aggiornamento della
 connessione), `username`, `password`, `timeout_s`, `security_policy`. Ciò che non è indicato
 viene dalla sezione `opcua` di `plant.yaml` (certificati, riconnessione...). Ogni connessione ha
@@ -303,6 +303,78 @@ Impostazioni: `node_id` (nodo predefinito degli SDO), `nmt_start` (`no`/`nodo`/`
 in operational alla connessione), `sync_ms` (produce il SYNC se non c'è già un master),
 `rx_timeout_ms`, `tx_cycle_ms`. Il tipo del tag deve corrispondere a quello dell'oggetto
 (es. `UInt` per un UNSIGNED16): le scritture SDO inviano esattamente quei byte.
+
+#### NMEA 0183 e NMEA 2000 (strumentazione nautica)
+
+Due driver **in sola lettura e solo ascolto**: gli strumenti trasmettono da soli, i tag si
+aggiornano a ogni messaggio e diventano BAD se il dato non arriva da più di `rx_timeout_ms`
+(default 5000; 0 = nessun controllo). Scrivere un tag di queste connessioni dà errore.
+
+Driver `nmea0183` (GPS, bussole, ecoscandagli, anemometri, multiplexer). `port`: seriale
+(`/dev/ttyUSB0`, `COM3`, con `baudrate` 4800 standard o 38400), `tcp://host:porta` (multiplexer e
+gateway Wi-Fi/Ethernet, es. `tcp://192.168.1.20:10110`) oppure `udp://:10110` (ascolto UDP). Il
+checksum è verificato (`checksum: required` scarta anche le frasi senza checksum).
+
+| Indirizzo | Significato |
+|---|---|
+| `RMC.lat`, `RMC.lon`, `RMC.sog`, `RMC.cog`, `RMC.valid` | campi con nome, da qualunque talker (GP, GN, II…) |
+| `GPRMC.lat` | solo dal talker GP (con due GPS) |
+| `GGA.altitude`, `HDT.heading`, `DPT.depth`, `MTW.temperature`, `VHW.stw`, `ROT.rate`, `RSA.rudder` | altri campi |
+| `MWV/R.speed`, `MWV/R.angle`, `MWV/T.speed` | vento apparente (R) o vero (T): il qualificatore è obbligatorio |
+| `RPM/E1.rpm` | giri del motore 1 (E) o dell'asse (S) |
+| `XDR/Barometer`, `XDR/Barometer.unit` | trasduttore XDR con quel nome (pressione, temperatura, tensione…) |
+| `RMC:7`, `PGRME:1` | campo grezzo n. 7 (dopo l'identificativo), anche di frasi proprietarie |
+
+Frasi con campi con nome: RMC, GGA, GLL, VTG, HDG, HDT, HDM, THS, ROT, RSA, DPT, DBT, DBS, DBK,
+MTW, MWV, MWD, VWR, VHW, VLW, XTE, RPM, XDR, MDA, ZDA; l'elenco dei campi compare nell'errore
+se se ne scrive uno sbagliato. Latitudine e longitudine sono in gradi decimali (S e W negativi);
+le altre grandezze nelle unità della frase (nodi, metri, °C). Se la frase dichiara dati non
+validi (RMC/GLL con stato V, GGA con qualità 0, MWV/ROT/RPM/XTE con stato V) i suoi campi sono BAD;
+restano leggibili `valid`, `quality`, `time` e `date`.
+
+Driver `nmea2000` (bus CAN nautico a 250 kbit/s: motori, serbatoi, batterie, strumenti). Il driver
+non trasmette nulla e non prende un indirizzo sul bus, quindi non può disturbare la rete. Accesso:
+adattatore CAN con python-can (`interface` `socketcan`, `pcan`, `kvaser`, `slcan`…, come per CAN)
+oppure `interface: ydraw` per i gateway in formato RAW (Yacht Devices YDWG-02/YDEN-02 con
+`channel: tcp://192.168.4.1:1457` o `udp://:1456`, YDNU-02 con la porta seriale). I messaggi
+fast-packet (oltre 8 byte) sono ricomposti; PGN proprietari fast-packet non noti si aggiungono in
+`fast_packet` (es. `130820, 65280`).
+
+| Indirizzo | Significato |
+|---|---|
+| `127488.rpm` | giri del motore, istanza 0 (senza `[n]` l'istanza è 0) |
+| `127488[1].rpm`, `127489[1].oil_pressure` | motore 1 |
+| `130306[2].speed`, `130306[2].angle` | vento apparente (`[3]` vero rispetto alla barca, `[0]` rispetto al nord): obbligatorio |
+| `130312[instance=0,source=2].temperature` | filtro su più campi |
+| `127488@23.rpm` | solo dal dispositivo con indirizzo sorgente 23 |
+| `127501[0].s3` | stato del 3° interruttore del banco 0 (tag Bool) |
+| `65280:2`, `65280:2.3` | byte 2 (o bit 3 del byte 2) del messaggio, lunghezza secondo il tipo del tag |
+
+PGN con campi con nome:
+
+| PGN | Contenuto | Campi |
+|---|---|---|
+| 127245 | timone | `position`, `angle_order` |
+| 127250 | prua | `heading`, `deviation`, `variation` |
+| 127251 / 127257 | accostata, assetto | `rate` [°/min] / `yaw`, `pitch`, `roll` |
+| 127488 | motore, rapido | `rpm`, `boost` [bar], `tilt` |
+| 127489 | motore, parametri | `oil_pressure` [bar], `oil_temp`, `temperature` [°C], `alternator` [V], `fuel_rate` [L/h], `hours`, `coolant_pressure`, `fuel_pressure`, `load`, `torque` [%], `status1`, `status2` |
+| 127493 | trasmissione | `gear` (0 avanti, 1 folle, 2 indietro), `oil_pressure`, `oil_temp` |
+| 127501 | banco interruttori | `s1` … `s28` |
+| 127505 | serbatoio | `level` [%], `capacity` [L], `type` |
+| 127506 / 127508 | batteria | `soc`, `soh` [%], `time_remaining` [min] / `voltage`, `current`, `temperature` |
+| 128259 / 128267 / 128275 | velocità, profondità, log | `stw`, `sog` / `depth`, `offset` [m] / `total`, `trip` [nm] |
+| 129025 / 129026 / 129029 | posizione, COG/SOG, GNSS | `lat`, `lon` / `cog`, `sog` / `lat`, `lon`, `altitude`, `satellites`, `hdop`, `date`, `time` |
+| 129283 / 129539 | fuori rotta, DOP | `xte` [m] / `hdop`, `vdop` |
+| 130306 | vento | `speed`, `angle` |
+| 130310 / 130311 | ambiente | `water_temp`, `air_temp`, `pressure` [hPa] / `temperature`, `humidity`, `pressure` |
+| 130312 / 130313 / 130314 / 130316 | temperatura, umidità, pressione | `temperature` (°C), `humidity` (%), `pressure` (hPa) |
+| 126992 | ora | `date`, `time` |
+
+Unità: angoli in gradi, velocità in nodi (con il suffisso `_ms` in m/s, es. `128259.sog_ms`),
+temperature in °C. I valori «non disponibile» trasmessi dallo strumento rendono il tag BAD.
+Per entrambi i driver «Prova connessione» ascolta 2 secondi ed elenca frasi o PGN e dispositivi
+ricevuti: il modo più rapido per sapere che cosa trasmette la rete di bordo.
 
 Tutti questi driver leggono a polling solo i tag in uso (per gruppi di `poll_ms`), notificano solo le
 variazioni, rileggono subito un tag appena scritto e si riconnettono con backoff esponenziale; un
@@ -740,7 +812,7 @@ disattiva (dati simulati) e l'HMI lo segnala in rosso; l'editor non crea pagine 
 ## Test
 
 ```bash
-pytest                    # 334 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 343 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 

@@ -220,6 +220,49 @@ DRIVERS: dict[str, DriverInfo] = {
         "6041:00",
         "plc_daemon.canbus:probe_canopen",
     ),
+    "nmea0183": DriverInfo(
+        "nmea0183",
+        "NMEA 0183 (GPS, bussola, ecoscandaglio, anemometro, multiplexer; sola lettura)",
+        "frase.campo, es. RMC.lat, RMC.sog, GGA.altitude, HDT.heading, DPT.depth, MTW.temperature,"
+        " MWV/R.speed (vento apparente; /T vero), RPM/E1.rpm, XDR/<nome> (trasduttore); GPRMC.lat solo dal talker GP;"
+        " RMC:7 = 7° campo grezzo",
+        (
+            DriverField("port", "Porta", "str", None,
+                        "seriale (/dev/ttyUSB0, COM3), tcp://host:porta (multiplexer, gateway Wi-Fi) o udp://:10110 (ascolto UDP)"),
+            DriverField("baudrate", "Velocità", "choice", "4800", "solo seriale: 4800 standard, 38400 per AIS e strumenti veloci",
+                        ("4800", "9600", "19200", "38400", "57600", "115200")),
+            DriverField("checksum", "Checksum", "choice", "optional",
+                        "optional = verificato se presente · required = frasi senza checksum scartate", ("optional", "required")),
+            DriverField("rx_timeout_ms", "Timeout ricezione [ms]", "int", 5000, "dato non ricevuto da più di… = tag BAD (0 = nessun controllo)"),
+            DriverField("poll_ms", "Controllo [ms]", "int", 500, "intervallo di controllo dei timeout"),
+        ),
+        "plc_daemon.nmea0183:validate_address",
+        "RMC.lat",
+        "plc_daemon.nmea0183:probe_connection",
+    ),
+    "nmea2000": DriverInfo(
+        "nmea2000",
+        "NMEA 2000 (bus CAN nautico: motori, serbatoi, batterie, strumenti; sola lettura)",
+        "PGN.campo, es. 127488.rpm, 127488[1].rpm (istanza 1), 127489[0].oil_pressure, 127505[0].level, 127508[0].voltage,"
+        " 128267.depth, 129025.lat, 130306[2].speed (vento apparente), 130312[instance=0,source=2].temperature;"
+        " 127488@23.rpm solo dalla sorgente 23; 127488:1 = byte grezzo",
+        (
+            DriverField("interface", "Interfaccia", "choice", "socketcan",
+                        "adattatore CAN (python-can) oppure ydraw = gateway in formato RAW (Yacht Devices YDWG-02, YDEN-02, YDNU-02)",
+                        (*CAN_INTERFACES, "ydraw")),
+            DriverField("channel", "Canale", "str", None,
+                        "es. can0, PCAN_USBBUS1, COM5; con ydraw: tcp://192.168.4.1:1457, udp://:1456 o la porta seriale"),
+            DriverField("bitrate", "Bitrate", "choice", "250000", "NMEA 2000 = 250000 bit/s (ignorato con ydraw)",
+                        ("250000", "125000", "500000")),
+            DriverField("fast_packet", "PGN fast-packet aggiuntivi", "str", None,
+                        "PGN proprietari o non elencati trasmessi in più frame, separati da virgola"),
+            DriverField("rx_timeout_ms", "Timeout ricezione [ms]", "int", 5000, "dato non ricevuto da più di… = tag BAD (0 = nessun controllo)"),
+            DriverField("poll_ms", "Controllo [ms]", "int", 500, "intervallo di controllo dei timeout"),
+        ),
+        "plc_daemon.nmea2000:validate_address",
+        "127488.rpm",
+        "plc_daemon.nmea2000:probe_connection",
+    ),
     "mock": DriverInfo(
         "mock",
         "Simulato (senza PLC)",
@@ -284,8 +327,10 @@ def check_connections(specs: list[ConnectionSpec]) -> list[str]:
             problems.append(f"{spec.name}: manca l'indirizzo IP del PLC")
         elif spec.driver == "modbus_rtu" and not spec.settings.get("port"):
             problems.append(f"{spec.name}: manca la porta seriale")
-        elif spec.driver in ("can", "canopen") and not spec.settings.get("interface"):
+        elif spec.driver in ("can", "canopen", "nmea2000") and not spec.settings.get("interface"):
             problems.append(f"{spec.name}: manca l'interfaccia CAN")
+        elif spec.driver == "nmea0183" and not spec.settings.get("port"):
+            problems.append(f"{spec.name}: manca la porta (seriale, tcp://host:porta o udp://:porta)")
         poll = spec.settings.get("poll_ms")
         if poll not in (None, ""):
             try:
