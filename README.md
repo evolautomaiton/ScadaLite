@@ -48,7 +48,7 @@ src/
   tag_logger/          politiche periodic/on_change, coda a lotti, MariaDBStore, migrazioni
   web_remote/          accesso remoto: servizio HTTPS (aiohttp), utenti/TOTP/sessioni, client web (PWA)
   hmi/                 TagBus, SourceBridge, finestra, editor, editor dei tag, allarmi, trend, immagini, macro (modello, motore, editor)
-    widgets/           button, led, numeric_display, numeric_input, slider (slider, knob), bar_gauge, gauge, text, image, multistate, shapes (rect, ellipse, polygon, line), trend, page_button, macro_button, recipe_button, viewer_button
+    widgets/           button, led, numeric_display, numeric_input, slider (slider, knob), ais_targets, bar_gauge, gauge, text, image, multistate, shapes (rect, ellipse, polygon, line), trend, page_button, macro_button, recipe_button, viewer_button
 tests/                 pytest (core, OPC UA end-to-end, logger, HMI offscreen)
   fixtures/            copia fissa della configurazione d'esempio usata dai test
 ```
@@ -388,6 +388,7 @@ più parti. Un bersaglio non ricevuto da più di `ais_timeout_min` (10) minuti v
 | `AIS/CPA.cpa`, `AIS/CPA.tcpa`, `AIS/CPA.name` | bersaglio con il CPA minore tra quelli in avvicinamento entro `cpa_horizon_min` (60) minuti; `CPA2`… i successivi |
 | `AIS/OWN.lat`, `AIS/OWN.sog`, `AIS/OWN.mmsi` | nave propria |
 | `AIS.count` | numero di bersagli presenti |
+| `AIS.targets` | elenco in JSON (tag String) dei 100 bersagli più vicini, per l'oggetto «Bersagli AIS» |
 
 Campi: `mmsi`, `name`, `callsign`, `imo`, `class` (A, B, AtoN, base), `ship_type`, `ship_type_text`,
 `nav_status`, `nav_status_text` (es. «all'ancora»), `lat`, `lon`, `sog` [kn], `cog`, `heading`,
@@ -398,6 +399,17 @@ su NMEA 2000 i PGN 129025, 129029, 129026, 127250): senza posizione distanza e C
 Un allarme anticollisione si ottiene con le soglie della tabella tag, ad esempio `alarm_low` = 0,5
 su un tag `AIS/CPA.cpa`. Un tag di un bersaglio che manca o di un dato non ancora ricevuto (il nome
 arriva ogni 6 minuti) è BAD con il motivo.
+
+**Oggetto «Bersagli AIS»** (HMI e accesso remoto): si collega a un tag String con indirizzo
+`AIS.targets` (da non registrare nello storico) e mostra un radar centrato sulla nave propria e/o
+l'elenco dei bersagli (*Vista*: `radar+elenco`, `radar`, `elenco`). Sul radar: cerchi di distanza,
+nord in alto o prua in alto (*Orientamento*), vettore di rotta lungo lo spazio percorso in
+*Vettore di rotta* minuti; navi di classe A in verde, classe B in azzurro, boe e stazioni a terra in
+giallo, ferme come cerchi. In rosso i bersagli pericolosi: CPA sotto *CPA di allarme* (0,5 nm)
+entro *TCPA di allarme* (15 min); nell'elenco sono i primi, poi gli altri per distanza. Toccando un
+bersaglio (sul radar o nell'elenco) compaiono i dettagli: nome, MMSI, nominativo, tipo, stato,
+posizione, velocità, rotta, distanza, rilevamento, CPA, TCPA, dimensioni e destinazione.
++ e − cambiano la portata (da 0,25 a 48 nm; quella iniziale è *Portata radar*).
 
 Tutti questi driver leggono a polling solo i tag in uso (per gruppi di `poll_ms`), notificano solo le
 variazioni, rileggono subito un tag appena scritto e si riconnettono con backoff esponenziale; un
@@ -835,7 +847,7 @@ disattiva (dati simulati) e l'HMI lo segnala in rosso; l'editor non crea pagine 
 ## Test
 
 ```bash
-pytest                    # 347 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 350 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 

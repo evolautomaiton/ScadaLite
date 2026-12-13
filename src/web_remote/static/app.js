@@ -980,6 +980,209 @@
     if (tag) run();
   }
 
+  // ---- bersagli AIS: radar ed elenco dal tag AIS.targets (JSON) ---------------------------------
+  const AIS_RANGES = [0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48];
+  function aisNum(v, d, unit) {
+    if (v === null || v === undefined) return "—";
+    return v.toFixed(d).replace(".", ",") + (unit ? " " + unit : "");
+  }
+  function aisLatLon(v, pos, neg) {
+    if (v === null || v === undefined) return "—";
+    const deg = Math.floor(Math.abs(v)), min = (Math.abs(v) - deg) * 60;
+    return `${deg}°${min.toFixed(3).padStart(6, "0")}'${v >= 0 ? pos : neg}`.replace(".", ",");
+  }
+  function aisDetails(t) {
+    const kind = [`classe ${t.cls || "?"}`, t.type_text, t.status_text].filter(Boolean).join(" · ");
+    const lines = [
+      `${t.name || t.mmsi}  (MMSI ${t.mmsi}${t.callsign ? ", " + t.callsign : ""})`, kind,
+      `${aisLatLon(t.lat, "N", "S")}  ${aisLatLon(t.lon, "E", "W")}`,
+      `SOG ${aisNum(t.sog, 1, "kn")}   COG ${aisNum(t.cog, 0, "°")}   prua ${aisNum(t.hdg, 0, "°")}`,
+      `distanza ${aisNum(t.dist, 2, "nm")}   rilevamento ${aisNum(t.brg, 0, "°")}`,
+      `CPA ${aisNum(t.cpa, 2, "nm")}   TCPA ${aisNum(t.tcpa, 1, "min")}`,
+    ];
+    const size = [t.len, t.beam].filter(Boolean).map((x) => aisNum(x, 0)).join(" × ");
+    const extra = [size ? size + " m" : "", t.dest ? "→ " + t.dest : ""].filter(Boolean).join("  ");
+    if (extra) lines.push(extra);
+    return lines;
+  }
+  function aisTargets(view) {
+    const s = view.spec, getCtx = canvasFor(view);
+    const canvas = view.node.querySelector("canvas");
+    const mode = String(prop(s, "view", "radar+elenco"));
+    const cpaAlarm = num(prop(s, "cpa_alarm_nm", 0.5)) ?? 0.5, tcpaAlarm = num(prop(s, "tcpa_alarm_min", 15)) ?? 15;
+    const vectorMin = Math.max(0, num(prop(s, "vector_min", 6)) ?? 6), names = prop(s, "show_names", true);
+    const fs = Math.max(7, prop(s, "font_size", 11)), font = `${fs}px system-ui, sans-serif`;
+    const want = num(prop(s, "range_nm", 6)) ?? 6;
+    let rangeIndex = AIS_RANGES.reduce((best, r, i) => (Math.abs(r - want) < Math.abs(AIS_RANGES[best] - want) ? i : best), 0);
+    let selected = null, hits = [], rows = [], zoom = {};
+    const danger = (t) => t.cpa != null && t.tcpa != null && t.tcpa >= 0 && t.tcpa <= tcpaAlarm && t.cpa <= cpaAlarm;
+    const sorted = (list) => [...list].sort((a, b) => (danger(b) - danger(a)) || ((a.dist ?? Infinity) - (b.dist ?? Infinity)));
+    function data() {
+      const v = tagValue(s.tag);
+      if (!v || v[0] === null || v[0] === undefined) return { own: null, targets: [], total: 0, error: "in attesa dei dati AIS" };
+      try {
+        const d = typeof v[0] === "string" ? JSON.parse(v[0]) : v[0];
+        const targets = (d.targets || []).filter((t) => t && t.mmsi);
+        return { own: d.own || null, targets, total: d.total ?? targets.length, error: "" };
+      } catch (e) {
+        return { own: null, targets: [], total: 0, error: "dati AIS non validi: collegare un tag String con indirizzo AIS.targets" };
+      }
+    }
+    function areas() {
+      const capH = caption(s) ? 18 : 0, bw = s.width, bh = s.height - capH;
+      if (mode === "radar") return { capH, radar: { x: 0, y: capH, w: bw, h: bh }, list: null };
+      if (mode === "elenco") return { capH, radar: null, list: { x: 0, y: capH, w: bw, h: bh } };
+      const side = Math.min(bh, bw * 0.55);
+      return { capH, radar: { x: 0, y: capH, w: side, h: side }, list: { x: side + 8, y: capH, w: bw - side - 8, h: bh } };
+    }
+    function ship(ctx, x, y, course, rot, color, size, filled) {
+      const a = (course - rot) * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+      const r = (px, py) => [x + px * c - py * sn, y + px * sn + py * c];
+      ctx.beginPath();
+      for (const [i, p] of [r(0, -size * 1.6), r(size * 0.55, size * 0.9), r(0, size * 0.5), r(-size * 0.55, size * 0.9)].entries()) (i ? ctx.lineTo : ctx.moveTo).call(ctx, ...p);
+      ctx.closePath();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = color; ctx.stroke();
+      ctx.globalAlpha = filled ? 1 : 0.25; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1;
+    }
+    function details(ctx, box, t, fromBottom) {
+      const lines = aisDetails(t), line = fs + 4, h = line * lines.length + 10;
+      const y0 = fromBottom ? box.y + box.h - h : box.y;
+      roundRect(ctx, box.x, y0, box.w, h, 4);
+      ctx.fillStyle = "rgba(20,26,31,0.92)"; ctx.fill(); ctx.strokeStyle = "#f5b041"; ctx.lineWidth = 1; ctx.stroke();
+      ctx.textAlign = "left";
+      lines.forEach((text, i) => {
+        ctx.font = (i === 0 ? "bold " : "") + font;
+        ctx.fillStyle = i === 5 && danger(t) ? "#e74c3c" : i === 1 ? MUTED : TEXT;
+        ctx.fillText(text, box.x + 8, y0 + 5 + line * i + line / 2, box.w - 16);
+      });
+      ctx.font = font;
+    }
+    function radar(ctx, area, d) {
+      const side = Math.min(area.w, area.h), sx = area.x + (area.w - side) / 2, sy = area.y + (area.h - side) / 2;
+      roundRect(ctx, sx, sy, side, side, 4); ctx.fillStyle = "#0d1418"; ctx.fill(); ctx.strokeStyle = "#39424c"; ctx.lineWidth = 1; ctx.stroke();
+      const cx = sx + side / 2, cy = sy + side / 2, radius = side / 2 - 14, range = AIS_RANGES[rangeIndex], scale = radius / range;
+      const stale = isStale(s.tag) || Boolean(d.error);
+      const rot = prop(s, "orientation", "nord") === "prua" && d.own ? (d.own.hdg ?? d.own.cog ?? 0) : 0;
+      for (const i of [1, 2, 3]) {
+        const r = radius * i / 3;
+        ctx.setLineDash(i < 3 ? [4, 4] : []); ctx.strokeStyle = "#2a3640";
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, 2 * Math.PI); ctx.stroke();
+        ctx.setLineDash([]); ctx.fillStyle = "#56606b"; ctx.textAlign = "left";
+        ctx.fillText(String(range * i / 3).replace(".", ","), cx + r * 0.71 + 3, cy + r * 0.71 + 8);
+      }
+      const n = -rot * Math.PI / 180;
+      ctx.fillStyle = MUTED; ctx.textAlign = "center";
+      ctx.fillText("N", cx + (radius + 7) * Math.sin(n), cy - (radius + 7) * Math.cos(n));
+      if (d.own) {
+        const course = d.own.hdg ?? d.own.cog;
+        if (course != null) {
+          const a = (course - rot) * Math.PI / 180;
+          ctx.strokeStyle = MUTED; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + radius * Math.sin(a), cy - radius * Math.cos(a)); ctx.stroke();
+        }
+        ship(ctx, cx, cy, course ?? 0, rot, "#ffffff", 9, true);
+      }
+      for (const t of sorted(d.targets).reverse()) {
+        if (t.dist == null || t.brg == null || t.dist > range) continue;
+        const a = (t.brg - rot) * Math.PI / 180, x = cx + t.dist * scale * Math.sin(a), y = cy - t.dist * scale * Math.cos(a);
+        hits.push([x, y, t.mmsi]);
+        const fixed = t.cls === "AtoN" || t.cls === "base";
+        const color = stale ? STALE : danger(t) ? "#e74c3c" : fixed ? "#f1c40f" : t.cls === "B" ? "#3fa7ff" : "#2ecc71";
+        const course = t.hdg ?? t.cog;
+        if (vectorMin && t.sog && t.cog != null) {
+          const len = t.sog * vectorMin / 60 * scale, c = (t.cog - rot) * Math.PI / 180;
+          ctx.strokeStyle = color; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + len * Math.sin(c), y - len * Math.cos(c)); ctx.stroke();
+        }
+        ctx.strokeStyle = color; ctx.lineWidth = 1.5;
+        if (fixed) {
+          ctx.beginPath(); ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 6, y); ctx.closePath(); ctx.stroke();
+        } else if (course == null || ((t.sog || 0) < 0.5 && t.hdg == null)) {
+          ctx.beginPath(); ctx.arc(x, y, 5, 0, 2 * Math.PI); ctx.stroke();
+        } else {
+          ship(ctx, x, y, course, rot, color, t.cls === "B" ? 7 : 8, false);
+        }
+        if (t.mmsi === selected) { ctx.strokeStyle = "#f5b041"; ctx.lineWidth = 2; ctx.strokeRect(x - 11, y - 11, 22, 22); }
+        if (names && t.name) { ctx.fillStyle = stale ? STALE : TEXT; ctx.textAlign = "left"; ctx.fillText(t.name, x + 9, y + 1); }
+      }
+      ctx.fillStyle = MUTED; ctx.textAlign = "left";
+      ctx.fillText(String(range).replace(".", ",") + " nm", sx + 6, sy + side - 12);
+      const size = Math.max(24, Math.min(34, side / 9));
+      ["+", "−"].forEach((label, i) => {
+        const r = { x: sx + side - (size + 4) * (2 - i), y: sy + 4, w: size, h: size };
+        zoom[label] = r;
+        roundRect(ctx, r.x, r.y, r.w, r.h, 3); ctx.fillStyle = "#2b333b"; ctx.fill(); ctx.strokeStyle = "#56606b"; ctx.lineWidth = 1; ctx.stroke();
+        ctx.fillStyle = TEXT; ctx.textAlign = "center"; ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2);
+      });
+      const message = d.error || (d.own ? "" : "posizione propria non disponibile");
+      if (message) { ctx.fillStyle = MUTED; ctx.textAlign = "center"; ctx.fillText(message, cx, sy + side - 40, side - 20); }
+      const sel = d.targets.find((t) => t.mmsi === selected);
+      if (sel && mode === "radar") details(ctx, { x: sx + 6, y: sy, w: side - 12, h: side - 26 }, sel, true);
+    }
+    function list(ctx, area, d) {
+      const line = fs + 10, sel = d.targets.find((t) => t.mmsi === selected);
+      const detailsH = sel ? (fs + 4) * 7 + 12 : 0;
+      const table = { x: area.x, y: area.y, w: area.w, h: area.h - detailsH };
+      const cols = [["Nome", 0.31, "left"], ["Dist", 0.13, "right"], ["Rlv", 0.14, "right"], ["SOG", 0.12, "right"], ["CPA", 0.14, "right"], ["TCPA", 0.16, "right"]];
+      const cells = (row, y, color) => {
+        let x = table.x;
+        cols.forEach(([, share, align], i) => {
+          const w = table.w * share;
+          ctx.fillStyle = color; ctx.textAlign = align;
+          ctx.fillText(row[i], align === "left" ? x + 3 : x + w - 3, y + line / 2, w - 6);
+          x += w;
+        });
+      };
+      cells(cols.map((c) => c[0]), table.y, MUTED);
+      ctx.strokeStyle = "#39424c"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(table.x, table.y + line); ctx.lineTo(table.x + table.w, table.y + line); ctx.stroke();
+      const stale = isStale(s.tag) || Boolean(d.error), all = sorted(d.targets);
+      let y = table.y + line + 2, shown = 0;
+      for (const t of all) {
+        if (y + line > table.y + table.h) break;
+        rows.push([table.x, y, table.w, line, t.mmsi]);
+        if (t.mmsi === selected) { ctx.fillStyle = "rgba(245,176,65,0.24)"; ctx.fillRect(table.x, y, table.w, line); }
+        else if (shown % 2) { ctx.fillStyle = "rgba(255,255,255,0.04)"; ctx.fillRect(table.x, y, table.w, line); }
+        cells([String(t.name || t.mmsi), aisNum(t.dist, 2), aisNum(t.brg, 0, "°"), aisNum(t.sog, 1), aisNum(t.cpa, 2),
+               t.tcpa == null || t.tcpa >= 0 ? aisNum(t.tcpa, 1) : "—"], y, stale ? STALE : danger(t) ? "#e74c3c" : TEXT);
+        y += line; shown++;
+      }
+      ctx.fillStyle = MUTED;
+      if (!all.length) { ctx.textAlign = "center"; ctx.fillText(d.error || "nessun bersaglio", table.x + table.w / 2, y + line / 2, table.w - 10); }
+      else if (shown < all.length) { ctx.textAlign = "right"; ctx.fillText(`… altri ${all.length - shown}`, table.x + table.w - 4, y + line / 2); }
+      if (sel) details(ctx, { x: area.x, y: area.y + area.h - detailsH, w: area.w, h: detailsH }, sel, false);
+    }
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      const rect = canvas.getBoundingClientRect();
+      const px = (e.clientX - rect.left) * s.width / rect.width, py = (e.clientY - rect.top) * s.height / rect.height;
+      for (const [label, r] of Object.entries(zoom)) {
+        if (px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) {
+          rangeIndex = Math.min(AIS_RANGES.length - 1, Math.max(0, rangeIndex + (label === "+" ? -1 : 1)));
+          view.update(); return;
+        }
+      }
+      let pick = null, best = 16;
+      for (const [x, y, mmsi] of hits) { const dd = Math.hypot(x - px, y - py); if (dd <= best) { best = dd; pick = mmsi; } }
+      if (pick === null) for (const [x, y, w, h, mmsi] of rows) if (px >= x && px <= x + w && py >= y && py <= y + h) pick = mmsi;
+      selected = pick === null || pick === selected ? null : pick;
+      view.update();
+    });
+    view.draw = () => {
+      const ctx = getCtx(), d = data(), a = areas();
+      if (selected !== null && !d.targets.some((t) => t.mmsi === selected)) selected = null;
+      hits = []; rows = []; zoom = {};
+      ctx.font = font; ctx.textBaseline = "middle";
+      if (a.capH) {
+        ctx.fillStyle = MUTED; ctx.textAlign = "left"; ctx.fillText(caption(s), 0, a.capH / 2);
+        if (!d.error) { ctx.textAlign = "right"; ctx.fillText(`${d.total} bersagli`, s.width, a.capH / 2); }
+      }
+      if (a.radar) radar(ctx, a.radar, d);
+      if (a.list) list(ctx, a.list, d);
+      ctx.textAlign = "start";
+    };
+  }
+
   // ---- slider e manopola: trascinamento relativo, scrittura al rilascio (o continua) ------------
   function potLimits(s) {
     let lo = num(prop(s, "min", 0)), hi = num(prop(s, "max", 100)), step = Math.abs(num(prop(s, "step", 1)) ?? 0);
@@ -1446,6 +1649,7 @@
       };
     },
 
+    ais_targets(view) { aisTargets(view); },
     slider(view) { potentiometer(view, "slider"); },
     knob(view) { potentiometer(view, "knob"); },
 

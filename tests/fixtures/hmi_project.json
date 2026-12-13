@@ -623,6 +623,19 @@
             "recipe": "formato",
             "action": "load"
           }
+        },
+        {
+          "id": "ais_traffic",
+          "type": "ais_targets",
+          "x": 420,
+          "y": 400,
+          "width": 480,
+          "height": 300,
+          "label": "Traffico AIS",
+          "props": {
+            "view": "radar+elenco",
+            "range_nm": 6
+          }
         }
       ]
     },

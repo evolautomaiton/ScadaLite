@@ -11,6 +11,7 @@ Trasporti a righe di testo, usati da NMEA 0183 e dai gateway NMEA 2000 in format
 from __future__ import annotations
 
 import asyncio
+import socket
 import threading
 import time
 from typing import Any, Protocol
@@ -181,8 +182,18 @@ class UdpLines(_QueueLines):
             def error_received(self, exc: Exception) -> None:
                 queue.put_nowait(exc)
 
-        self._transport, _ = await loop.create_datagram_endpoint(_Protocol, local_addr=(self.host, self.port),
-                                                                 allow_broadcast=True)
+        sock = socket.socket(socket.AF_INET6 if ":" in self.host else socket.AF_INET, socket.SOCK_DGRAM)
+        try:   # più processi (HMI, accesso remoto, daemon) ricevono lo stesso traffico broadcast
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if hasattr(socket, "SO_REUSEPORT"):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            sock.bind((self.host, self.port))
+            sock.setblocking(False)
+        except OSError:
+            sock.close()
+            raise
+        self._transport, _ = await loop.create_datagram_endpoint(_Protocol, sock=sock)
         self._queue = queue
 
     async def close(self) -> None:

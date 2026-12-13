@@ -7,6 +7,8 @@ Indirizzi dei tag (in entrambi i driver):
   AIS/CPA.cpa            bersaglio con il CPA minore tra quelli in avvicinamento (CPA2… i successivi)
   AIS/OWN.lat            nave propria (posizione da GPS o da !AIVDO)
   AIS.count              numero di bersagli ricevuti negli ultimi `ais_timeout_min` minuti
+  AIS.targets            elenco in JSON (tag String) dei 100 bersagli più vicini e della nave propria,
+                         per l'oggetto HMI «Bersagli AIS»; da non registrare nello storico
 Campi: mmsi, name, callsign, imo, class (A, B, AtoN, base), ship_type, ship_type_text, nav_status,
 nav_status_text, lat, lon, sog [kn], cog, heading [°], rot [°/min], length, beam, draught [m],
 destination, age [s], distance [nm], bearing [°], cpa [nm], tcpa [min].
@@ -15,6 +17,7 @@ Distanza, rilevamento, CPA e TCPA richiedono la posizione propria (e per CPA/TCP
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import time
@@ -23,6 +26,7 @@ from typing import Any, Callable
 
 NM_EARTH_RADIUS = 3440.065
 MAX_TARGETS = 2000
+SNAPSHOT_TARGETS = 100
 
 NAV_STATUS = {
     0: "in navigazione a motore", 1: "all'ancora", 2: "non governabile", 3: "manovrabilità limitata",
@@ -71,10 +75,10 @@ def parse_ais_address(text: str) -> AisAddress:
     name = match["field"].lower()
     selector = (match["sel"] or "").upper()
     if not selector:
-        if name != "count":
-            raise ValueError(f"indirizzo AIS {text!r}: senza bersaglio c'è solo AIS.count; per un bersaglio AIS/<MMSI>.{name},"
-                             f" AIS/NEAREST.{name} o AIS/CPA.{name}")
-        return AisAddress("count", rank="count")
+        if name not in ("count", "targets"):
+            raise ValueError(f"indirizzo AIS {text!r}: senza bersaglio ci sono solo AIS.count e AIS.targets; per un bersaglio"
+                             f" AIS/<MMSI>.{name}, AIS/NEAREST.{name} o AIS/CPA.{name}")
+        return AisAddress(name, rank=name)
     sel = _SELECTOR.match(selector)
     if not sel:
         raise ValueError(f"indirizzo AIS {text!r}: bersaglio {selector!r} non valido (MMSI di 9 cifre, NEAREST, NEAREST2…, CPA, CPA2…, OWN)")
@@ -235,6 +239,8 @@ class AisTracker:
     def value(self, address: AisAddress) -> Any:
         if address.rank == "count":
             return len(self.live())
+        if address.rank == "targets":
+            return self.snapshot()
         if address.rank == "own":
             return self._own_value(address.field)
         if address.mmsi is not None:
@@ -248,6 +254,35 @@ class AisTracker:
                 raise AisUnavailable(f"nessun {address.index}° bersaglio ({len(ranked)} {what})")
             target = ranked[address.index - 1]
         return self.target_value(target, address.field)
+
+    def snapshot(self, limit: int = SNAPSHOT_TARGETS) -> str:
+        """Nave propria e bersagli più vicini in JSON compatto (per l'oggetto HMI «Bersagli AIS»).
+        Senza posizione propria: i bersagli più recenti, senza distanza né CPA."""
+        own_ok = (self.own.lat is not None and self.own.lon is not None and self.clock() - self.own.last <= self.timeout_s)
+        own = None
+        if own_ok:
+            own = _compact({"mmsi": self.own.mmsi, "lat": _r(self.own.lat, 6), "lon": _r(self.own.lon, 6), "sog": _r(self.own.sog, 1),
+                            "cog": _r(self.own.cog, 1), "hdg": _r(self.own.heading, 1)})
+        rows = []
+        for target in self.live():
+            row: dict[str, Any] = {
+                "mmsi": target.mmsi, "name": target.name, "cls": target.cls, "type": target.ship_type,
+                "type_text": ship_type_text(target.ship_type) or None, "status": target.nav_status,
+                "status_text": NAV_STATUS.get(target.nav_status, "riservato") if target.nav_status is not None else None,
+                "lat": _r(target.lat, 6), "lon": _r(target.lon, 6), "sog": _r(target.sog, 1), "cog": _r(target.cog, 1),
+                "hdg": _r(target.heading, 1), "len": target.length, "beam": target.beam, "dest": target.destination,
+                "callsign": target.callsign,
+            }
+            if own_ok and target.lat is not None and target.lon is not None:
+                distance, bearing = distance_bearing(self.own.lat, self.own.lon, target.lat, target.lon)  # type: ignore[arg-type]
+                row["dist"], row["brg"] = round(distance, 3), round(bearing, 1)
+                if None not in (self.own.sog, self.own.cog, target.sog, target.cog):
+                    cpa, tcpa = cpa_tcpa(self.own, target)
+                    row["cpa"], row["tcpa"] = round(cpa, 3), round(tcpa, 1)
+            rows.append((row.get("dist", math.inf), -target.last, _compact(row)))
+        rows.sort(key=lambda r: (r[0], r[1]))
+        return json.dumps({"own": own, "targets": [r[2] for r in rows[:limit]], "total": len(rows)},
+                          separators=(",", ":"), ensure_ascii=False)
 
     def _own_value(self, name: str) -> Any:
         if name == "age":
@@ -369,6 +404,14 @@ def tracker_from_settings(settings: dict[str, Any], name: str) -> AisTracker:
     except (TypeError, ValueError):
         raise ConfigError(f"connessione {name}: ais_timeout_min e cpa_horizon_min devono essere numeri") from None
     return AisTracker(timeout, horizon)
+
+
+def _r(value: float | None, digits: int) -> float | None:
+    return None if value is None else round(value, digits)
+
+
+def _compact(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in row.items() if v is not None and v != ""}
 
 
 # ---- bit AIS (NMEA 0183) ---------------------------------------------------------------------------
