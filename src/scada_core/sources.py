@@ -76,18 +76,20 @@ def register_connection_driver(driver: str, factory: Union[str, ConnectionFactor
     _CONNECTION_FACTORIES[driver] = factory
 
 
-def build_source(registry: TagRegistry, config: ConfigFile, kind_override: str | None = None) -> TagSource:
+def build_source(registry: TagRegistry, config: ConfigFile, kind_override: str | None = None, *,
+                 plc_allowed: bool = True) -> TagSource:
     """Sorgente per tutti i tag.
 
     Con `kind_override` (opzione --source) un unico driver serve tutti i tag, come in passato;
     altrimenti una sorgente per ogni connessione di `connections.yaml`, riunite in una
-    `MultiTagSource`.
+    `MultiTagSource`. Con `plc_allowed` falso (licenza demo o limiti superati) ogni driver è
+    sostituito dalla simulazione: tag e pagine funzionano, ma nessun PLC viene contattato.
     """
     from .connections import load_connections
     from .multi_source import MultiTagSource
 
     if kind_override:
-        return create_source(kind_override, registry, config)
+        return create_source(kind_override if plc_allowed else "mock", registry, config)
     specs = load_connections(config)
     by_name = {spec.name: spec for spec in specs}
     groups = registry.by_connection(specs[0].name)
@@ -100,10 +102,9 @@ def build_source(registry: TagRegistry, config: ConfigFile, kind_override: str |
         tags = groups.get(spec.name)
         if not tags:
             continue  # connessione senza tag: non serve collegarsi
-        try:
-            factory = _CONNECTION_FACTORIES[spec.driver]
-        except KeyError:
-            raise ConfigError(f"connessione {spec.name}: driver {spec.driver!r} sconosciuto") from None
+        if spec.driver not in _CONNECTION_FACTORIES:
+            raise ConfigError(f"connessione {spec.name}: driver {spec.driver!r} sconosciuto")
+        factory = _CONNECTION_FACTORIES[spec.driver if plc_allowed else "mock"]
         if isinstance(factory, str):
             factory = _resolve(factory)
         children[spec.name] = factory(registry.subset(t.name for t in tags), config, spec)

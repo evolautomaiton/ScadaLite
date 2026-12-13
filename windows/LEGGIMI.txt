@@ -95,6 +95,23 @@ Impostazioni avanzate > Regole connessioni in entrata > Nuova regola > Porta > T
 Non aprire la porta verso Internet sul router: da fuori si entra con la VPN.
 
 
+LICENZA
+
+Senza licenza SCADA funziona in DEMO: tutte le funzioni, nessun limite di tempo, ma nessuna
+comunicazione con i PLC (i valori sono simulati) e nessuna registrazione su MariaDB.
+Per attivare la copia (non serve Internet):
+
+  1. nell'HMI menu Info > Attivazione licenza (oppure  scada licenza  da cmd) si legge il
+     "codice richiesta" di questo PC, es. SL1-QSBX-GA4W-7IZC-L3L2-3AJF-UV5P: pulsante Copia;
+  2. si invia il codice al fornitore, che risponde con un file .lic;
+  3. nella stessa finestra: Importa file... (o si incolla il testo e si preme Attiva), oppure
+     scada licenza attiva C:\percorso\file.lic
+
+La licenza è salvata in config\licenza.lic ed è valida solo su questo PC: se si cambia PC
+chiedere una nuova licenza al fornitore. Con una licenza Runtime l'HMI non ha la modalità
+modifica (il progetto si prepara su una copia Sviluppo).
+
+
 DRIVER DEI PLC
 
 Le librerie di tutti i driver sono installate da installa.bat: OPC UA, Rockwell/Allen-Bradley

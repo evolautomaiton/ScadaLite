@@ -7,6 +7,7 @@
 #   ./scada.sh status            stato dei processi, OPC UA e MariaDB
 #   ./scada.sh logs [comp.]      segue i log (daemon | hmi | sim; default: tutti)
 #   ./scada.sh remoto            finestra «Gestione remota» (utenti e servizio di accesso remoto)
+#   ./scada.sh licenza [attiva FILE]   licenza in uso e codice richiesta di questo PC
 #
 # Opzioni di start:
 #   --demo       PLC simulato + logger in dry-run (nessun PLC né MariaDB necessari)
@@ -241,5 +242,6 @@ case "${1:-}" in
     status) cmd_status ;;
     logs) shift; cmd_logs "$@" ;;
     remoto) cd "$ROOT" && exec "$PY" -m web_remote gestione -c "$CONFIG" ;;
-    *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    licenza) shift; cd "$ROOT" && exec "$PY" -m scada_core.licensing -c "$CONFIG" "${@:-stato}" ;;
+    *) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

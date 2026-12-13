@@ -56,7 +56,8 @@ def main(argv: list[str] | None = None) -> None:
         logger.error("Configurazione non valida: {}", exc)
         sys.exit(2)
 
-    bus.history = build_history(config)
+    logger.info("{}", runtime.license.summary())
+    bus.history = build_history(config) if runtime.license.allows("storico") else None
     runtime.start(project.tag_names())
 
     window = MainWindow(
@@ -68,11 +69,25 @@ def main(argv: list[str] | None = None) -> None:
         tag_config=runtime.tag_config,
         on_tags_saved=runtime.reload,
         subscribe_tags=runtime.subscribe,
+        license_status=lambda: runtime.license,
     )
     window.resize(min(project.canvas.width + 40, 1600), min(project.canvas.height + 90, 1000))
     window.show()
     if args.edit:
         window.set_edit_mode(True)
+
+    from PySide6.QtCore import QTimer
+
+    from scada_core.licensing import TICK_S
+
+    def tick_license() -> None:   # licenza a tempo: ore di utilizzo e scadenza
+        if runtime.tick_license():
+            window.set_registry(runtime.registry)
+            window.refresh_license()
+
+    license_timer = QTimer(window)
+    license_timer.timeout.connect(tick_license)
+    license_timer.start(TICK_S * 1000)
     try:
         code = app.exec()
     finally:

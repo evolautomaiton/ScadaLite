@@ -89,7 +89,7 @@ mkdir -p "$OUT/config"
 # mai nel pacchetto: credenziali (ambiente.env), utenti remoti (hash delle password e segreti TOTP)
 # e certificato dell'accesso remoto con la sua chiave privata (ogni impianto genera il proprio)
 (cd "$CONFIG_SRC" && find . -path ./remote_tls -prune -o -type f ! -name '*.bak' ! -name '*.tmp' ! -name '*.local.yaml' \
-    ! -name 'ambiente.env' ! -name 'remote_users.yaml' -exec cp --parents {} "$OUT/config/" \;)
+    ! -name 'ambiente.env' ! -name 'remote_users.yaml' ! -name 'licenza.*' -exec cp --parents {} "$OUT/config/" \;)
 to_windows "$HERE/ambiente.env.esempio" "$OUT/config/ambiente.env.esempio"
 if [[ -f "$OUT/config/plant.yaml" ]]; then   # accesso remoto spento: si accende sul PC dell'impianto
     PYTHONPATH="$ROOT/src" "$PY" -c 'import sys; from web_remote.control import set_enabled; set_enabled(sys.argv[1], False)' \

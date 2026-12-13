@@ -24,6 +24,7 @@ dependencies = [
     "loguru>=0.7",
     "aiohttp>=3.9",       # accesso remoto: server HTTPS e WebSocket
     "segno>=1.5",         # accesso remoto: codice QR per registrare il TOTP
+    "cryptography>=41",   # accesso remoto (TLS) e verifica delle licenze (Ed25519)
 ]
 
 [project.optional-dependencies]
@@ -35,6 +36,7 @@ scada-daemon = "plc_daemon.__main__:main"
 scada-logger = "tag_logger.__main__:main"
 scada-opcua-sim = "plc_daemon.simulator:main"
 scada-remote = "web_remote.__main__:main"
+scada-licenza = "scada_core.licensing:main"
 
 [project.gui-scripts]
 scada-hmi = "hmi.__main__:main"

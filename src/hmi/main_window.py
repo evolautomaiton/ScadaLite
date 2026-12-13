@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 
 from scada_core.config import ConfigFile
 from scada_core.errors import ConfigError
+from scada_core.licensing import UNRESTRICTED, LicenseStatus
 from scada_core.log_paths import log_dir
 from scada_core.logging_setup import setup_logging
 from scada_core.registry import TagRegistry
@@ -549,17 +550,20 @@ class MainWindow(QMainWindow):
         tag_config: TagConfiguration | None = None,
         on_tags_saved: Callable[[], TagRegistry] | None = None,
         subscribe_tags: Callable[[Iterable[str]], None] | None = None,
+        license_status: Callable[[], LicenseStatus] | None = None,
     ) -> None:
         """`on_project_loaded` riceve il progetto dopo un caricamento e dopo ogni modifica dei
         tag collegati (nuovo widget, tag cambiato): serve a iscrivere i tag nuovi alla sorgente.
         `tag_config` abilita l'editor di tag e connessioni; dopo il salvataggio `on_tags_saved`
         ricarica tabella e sorgente e restituisce il nuovo registro. `subscribe_tags` iscrive alla
-        sorgente i tag di una finestra pop-up appena aperta."""
+        sorgente i tag di una finestra pop-up appena aperta. `license_status` restituisce la
+        licenza in vigore (senza: nessuna restrizione, per test e strumenti)."""
         super().__init__()
+        self._license = license_status or (lambda: LicenseStatus(UNRESTRICTED))
         self.bus = bus
         self.registry = registry
         self.project = project
-        self.source_label = source_label
+        self.source_label = self._source_label = source_label
         self._on_project_loaded = on_project_loaded
         self.tag_config = tag_config
         self._on_tags_saved = on_tags_saved
@@ -607,6 +611,11 @@ class MainWindow(QMainWindow):
         self.alarms.changed.connect(self._show_alarm_summary)
         self.alarms.event.connect(self._on_alarm_event)
         self._show_alarm_summary()
+        self._license_button = QPushButton()
+        self._license_button.setFlat(True)
+        self._license_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._license_button.clicked.connect(self.open_license_dialog)
+        self.statusBar().addPermanentWidget(self._license_button)
         self._connection_label = QLabel()
         self.statusBar().addPermanentWidget(self._connection_label)
         bus.connection_changed.connect(self._show_connection)
@@ -620,14 +629,15 @@ class MainWindow(QMainWindow):
             "QStatusBar { background:#11161a; color:#c8ced4; }"
         )
         self._build_pages()
+        self.refresh_license()
 
     # ---- costruzione ----------------------------------------------------
     def _build_menu(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
-        self._add_action(file_menu, "&Apri progetto…", QKeySequence.StandardKey.Open, self.open_project_dialog)
+        self.open_action = self._add_action(file_menu, "&Apri progetto…", QKeySequence.StandardKey.Open, self.open_project_dialog)
         self._add_action(file_menu, "&Ricarica", QKeySequence("F5"), self.reload_project)
         self.save_action = self._add_action(file_menu, "&Salva", QKeySequence.StandardKey.Save, self.save_project)
-        self._add_action(file_menu, "Salva &con nome…", QKeySequence.StandardKey.SaveAs, self.save_project_as)
+        self.save_as_action = self._add_action(file_menu, "Salva &con nome…", QKeySequence.StandardKey.SaveAs, self.save_project_as)
         file_menu.addSeparator()
         self._add_action(file_menu, "&Esci", QKeySequence.StandardKey.Quit, self.close)
 
@@ -690,7 +700,8 @@ class MainWindow(QMainWindow):
         self._add_action(info_menu, "&Informazioni su scada-lite…", QKeySequence("F1"), lambda: self.show_about("info"))
         self._add_action(info_menu, "&Sistema…", QKeySequence(), lambda: self.show_about("sistema"))
         info_menu.addSeparator()
-        self._add_action(info_menu, "&Licenza…", QKeySequence(), lambda: self.show_about("licenza"))
+        self._add_action(info_menu, "&Attivazione licenza…", QKeySequence(), self.open_license_dialog)
+        self._add_action(info_menu, "&Termini di licenza…", QKeySequence(), lambda: self.show_about("licenza"))
         self._add_action(info_menu, "&EULA…", QKeySequence(), lambda: self.show_about("eula"))
         self._add_action(info_menu, "Licenze &GNU di terze parti (LGPL, GPL)…", QKeySequence(), lambda: self.show_about("lgpl"))
         self._update_edit_actions()
@@ -898,6 +909,11 @@ class MainWindow(QMainWindow):
         `popup`: finestra pop-up, piccola (400 × 300)."""
         if not self.edit_mode:
             return None
+        limit = self.license.license.max_pages
+        if limit and len(self.project.pages) >= limit:
+            QMessageBox.warning(self, "Limite della licenza",
+                                f"La licenza consente al massimo {limit} pagine (pop-up comprese).")
+            return None
         base = "Pop-up" if popup else "Pagina"
         n = len(self.project.pages) + 1
         while any(p.title == f"{base} {n}" for p in self.project.pages):
@@ -982,7 +998,7 @@ class MainWindow(QMainWindow):
         return True
 
     def open_project_dialog(self) -> None:
-        if not self._confirm_discard():
+        if not self.license.editor or not self._confirm_discard():
             return
         start = str(self.project.path.parent) if self.project.path else ""
         path, _ = QFileDialog.getOpenFileName(self, "Apri progetto HMI", start, "Progetto HMI (*.json *.yaml *.yml)")
@@ -994,6 +1010,8 @@ class MainWindow(QMainWindow):
             self.load_project(self.project.path)
 
     def save_project(self) -> bool:
+        if not self.license.editor:
+            return False
         if self.project.path is None:
             return self.save_project_as()
         try:
@@ -1016,6 +1034,10 @@ class MainWindow(QMainWindow):
 
     # ---- modalità modifica ---------------------------------------------
     def set_edit_mode(self, enabled: bool) -> None:
+        if enabled and not self.license.editor:
+            self.edit_action.setChecked(False)
+            self.statusBar().showMessage("Modifica non disponibile: licenza Runtime (solo esecuzione)", 6000)
+            return
         self.macro_engine.active = not enabled   # in modifica eventi e macro di pagina non partono
         if enabled:
             self.close_popups()
@@ -1039,6 +1061,12 @@ class MainWindow(QMainWindow):
     @property
     def edit_mode(self) -> bool:
         return self.edit_action.isChecked()
+
+    @property
+    def admin_mode(self) -> bool:
+        """Impostazioni d'impianto (utenti remoti, log): in modifica, o sempre nella Runtime che
+        non ha la modalità modifica."""
+        return self.edit_mode or not self.license.editor
 
     @property
     def current_canvas(self) -> PageCanvas | None:
@@ -1073,9 +1101,9 @@ class MainWindow(QMainWindow):
         if hasattr(self, "recipes_action"):
             self.recipes_action.setEnabled(self.edit_mode)
         if hasattr(self, "remote_action"):
-            self.remote_action.setEnabled(self.edit_mode and self.tag_config is not None)
+            self.remote_action.setEnabled(self.admin_mode and self.tag_config is not None)
         if hasattr(self, "log_settings_action"):
-            self.log_settings_action.setEnabled(self.edit_mode and self.tag_config is not None)
+            self.log_settings_action.setEnabled(self.admin_mode and self.tag_config is not None)
         if hasattr(self, "page_actions"):
             index = self.tabs.currentIndex()
             for action in self.page_actions:
@@ -1098,7 +1126,8 @@ class MainWindow(QMainWindow):
 
     def _update_title(self) -> None:
         mark = " *" if self._dirty else ""
-        self.setWindowTitle(f"{self.project.name}{mark} — scada-lite HMI")
+        demo = " [DEMO]" if self.license.license.is_demo else ""
+        self.setWindowTitle(f"{self.project.name}{mark} — scada-lite HMI{demo}")
 
     def _confirm_discard(self) -> bool:
         if not self._dirty:
@@ -1181,6 +1210,8 @@ class MainWindow(QMainWindow):
         Restituisce "" se riuscita, il messaggio d'errore, oppure None se l'operatore ha annullato.
         `interactive`: errori e avvisi in una finestra (pulsante) invece che solo nella barra di
         stato (macro, che segnala da sé gli errori)."""
+        if not self.license.allows("ricette"):
+            return self._recipe_error("ricette non incluse nella licenza", interactive)
         recipe = self.project.recipe(recipe_id)
         if recipe is None:
             return self._recipe_error(f"ricetta {recipe_id!r} inesistente", interactive)
@@ -1240,7 +1271,7 @@ class MainWindow(QMainWindow):
     # ---- accesso remoto ------------------------------------------------------
     def open_remote_manager(self) -> bool:
         """Utenti remoti, avvio/arresto del servizio di accesso remoto e registro delle attività."""
-        if self.tag_config is None or not self.edit_mode:
+        if self.tag_config is None or not self.admin_mode:
             return False
         try:
             from web_remote.gui import RemoteManagerDialog
@@ -1273,7 +1304,7 @@ class MainWindow(QMainWindow):
     def open_log_settings(self) -> bool:
         """Cartella, livello, rotazione e conservazione dei log (plant.yaml). Solo in modalità modifica."""
         config = self.config
-        if config is None or not self.edit_mode:
+        if config is None or not self.admin_mode:
             return False
         dialog = LogSettingsDialog(config, self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -1319,6 +1350,10 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Tag salvati ma non applicati", f"La nuova configurazione non è utilizzabile:\n{exc}")
             return
         self.set_registry(registry)
+        limits = self.refresh_license()
+        if limits:
+            QMessageBox.warning(self, "Limiti della licenza superati",
+                                "Comunicazione con i PLC disattivata (valori simulati):\n• " + "\n• ".join(limits))
 
     def set_registry(self, registry: TagRegistry) -> None:
         """Nuova tabella tag: si ricreano le pagine mantenendo pagina corrente, modalità e modifiche."""
@@ -1333,6 +1368,51 @@ class MainWindow(QMainWindow):
         self._dirty = dirty
         self._update_title()
         self._ensure_subscribed()
+
+    # ---- licenza ---------------------------------------------------------------
+    @property
+    def license(self) -> LicenseStatus:
+        return self._license()
+
+    def refresh_license(self) -> list[str]:
+        """Aggiorna indicatore, titolo e comandi dopo un cambio di licenza; restituisce i limiti superati."""
+        status = self.license
+        lic = status.license
+        if lic.is_demo:
+            text, color = "DEMO", "#f39c12"
+        elif status.limit_problems:
+            text, color = "LIMITI LICENZA SUPERATI", "#e74c3c"
+        elif not lic.editor:
+            text, color = "Runtime", "#8a949e"
+        else:
+            text, color = "", "#8a949e"
+        self._license_button.setText(text)
+        self._license_button.setVisible(bool(text))
+        self._license_button.setToolTip(status.summary())
+        self._license_button.setStyleSheet(f"QPushButton {{ color:{color}; font-weight:bold; border:none; padding:0 8px; }}")
+        self.edit_action.setEnabled(lic.editor)
+        for action in (self.open_action, self.save_action, self.save_as_action):
+            action.setEnabled(lic.editor)
+        if self.edit_mode and not lic.editor:
+            self.set_edit_mode(False)
+        self._update_edit_actions()
+        self._update_title()
+        self.source_label = self._source_label if status.plc_allowed else "SIMULAZIONE"
+        self._show_connection(self.bus.connected)
+        return list(status.limit_problems)
+
+    def open_license_dialog(self) -> bool:
+        from .license_dialog import LicenseDialog
+
+        def installed() -> LicenseStatus:
+            self.apply_tag_changes()   # ricarica tabella e sorgente: la licenza nuova vale subito
+            self.refresh_license()
+            return self.license
+
+        dialog = LicenseDialog(self.license, self.config, self, tags=len(self.registry), pages=len(self.project.pages),
+                               on_installed=installed if self._on_tags_saved is not None else None)
+        dialog.exec()
+        return dialog.installed
 
     # ---- allarmi --------------------------------------------------------------
     def show_alarms(self, visible: bool = True) -> None:

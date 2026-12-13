@@ -15,4 +15,11 @@ COME AGGIORNARE
 5. Nella cartella dell'installazione fai doppio clic su installa.bat.
 6. Avvia SCADA e controlla che il progetto si apra come prima.
 
+LICENZA: dalla versione con le licenze, una copia senza licenza funziona in DEMO, cioè senza
+comunicazione con i PLC. Se l'impianto non ha ancora config\licenza.lic, aggiornare quando i PLC
+possono restare scollegati dallo SCADA per qualche minuto. Dopo l'aggiornamento leggere il codice
+richiesta: menu Info > Attivazione licenza, oppure da cmd  scada licenza codice . Inviarlo al
+fornitore e importare il file .lic ricevuto: la comunicazione riparte subito.
+La licenza installata resta nella cartella config e gli aggiornamenti non la toccano.
+
 Per una prima installazione serve invece il pacchetto completo (scada-lite-windows.zip).

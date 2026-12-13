@@ -6,6 +6,7 @@
 #   scada status            stato dei processi, OPC UA e MariaDB
 #   scada logs [comp.]      ultime righe dei log e segue quello indicato (daemon | hmi | sim)
 #   scada remoto            finestra «Gestione remota» (utenti e servizio di accesso remoto)
+#   scada licenza [attiva FILE]   licenza in uso e codice richiesta di questo PC
 #
 # Opzioni di start:
 #   --demo       PLC simulato + logger in dry-run (nessun PLC né MariaDB necessari)
@@ -289,8 +290,13 @@ switch ($command) {
         Start-Process -FilePath (Join-Path $VenvDir 'Scripts\pythonw.exe') -WorkingDirectory $Root `
             -ArgumentList @('-m', 'web_remote', 'gestione', '-c', "`"$Config`"")
     }
+    'licenza' {
+        $licArgs = if ($rest.Count) { $rest } else { @('stato') }
+        & $Py -m scada_core.licensing -c $Config @licArgs
+        exit $LASTEXITCODE
+    }
     default {
-        Get-Content -LiteralPath $PSCommandPath -Encoding UTF8 -TotalCount 20 |
+        Get-Content -LiteralPath $PSCommandPath -Encoding UTF8 -TotalCount 21 |
             ForEach-Object { $_ -replace '^# ?', '' }
         exit 2
     }

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Iterable
 
 from scada_core.config import ConfigFile
+from scada_core.licensing import LicenseStatus, evaluate
 from scada_core.registry import TagRegistry
 from scada_core.sources import build_source, load_registry
 from scada_core.tag_config import TagConfiguration
@@ -20,12 +21,15 @@ class HmiRuntime:
         self.kind_override = kind_override
         self.tag_config = TagConfiguration(config)
         self.registry: TagRegistry = load_registry(config)
-        self.source = build_source(self.registry, config, kind_override)
+        self.license: LicenseStatus = evaluate(config, tags=len(self.registry))
+        self.source = build_source(self.registry, config, kind_override, plc_allowed=self.license.plc_allowed)
         self.bridge = SourceBridge(self.source, bus)
         self._wanted: set[str] = set()
 
     @property
     def label(self) -> str:
+        if not self.license.plc_allowed:
+            return "SIMULAZIONE"
         return (self.kind_override or "PLC").upper()
 
     def _names(self, project_tags: Iterable[str]) -> set[str]:
@@ -43,11 +47,20 @@ class HmiRuntime:
     def reload(self) -> TagRegistry:
         """Nuova tabella tag/connessioni: nuovo registro e nuova sorgente. ConfigError se non valide."""
         registry = load_registry(self.config)
-        source = build_source(registry, self.config, self.kind_override)
+        status = evaluate(self.config, tags=len(registry))   # rilegge anche una licenza appena attivata
+        source = build_source(registry, self.config, self.kind_override, plc_allowed=status.plc_allowed)
+        self.license = status
         self.registry = registry
         self.source = source
         self.bridge.replace_source(source, self._names(()))
         return registry
+
+    def tick_license(self) -> bool:
+        """Contatore della licenza a tempo; True se è appena scaduta: sorgente passata in simulazione."""
+        if not self.license.tick():
+            return False
+        self.reload()
+        return True
 
     def stop(self) -> None:
         self.bridge.stop()

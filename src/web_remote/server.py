@@ -638,13 +638,17 @@ def run(config: ConfigFile, remote: RemoteConfig, source: str | None = None) -> 
     except (ConfigError, OSError) as exc:
         logger.error("Accesso remoto non avviato: {}", exc)
         return 2
+    logger.info("{}", runtime.license.summary())
+    if not runtime.license.allows("remoto"):
+        logger.error("Accesso remoto non incluso nella licenza {}", runtime.license.license.serial)
+        return 3
     logger.info("Certificato {} (SHA-256 {}), scade il {:%d/%m/%Y}", cert, fingerprint(cert), expires(cert))
     if not remote.allow:
         logger.warning("Accesso remoto aperto a qualunque rete: limitare con remote.allow")
     try:
         from hmi.__main__ import build_history
 
-        bus.history = build_history(config)
+        bus.history = build_history(config) if runtime.license.allows("storico") else None
     except Exception as exc:
         logger.info("Storico MariaDB non disponibile per l'accesso remoto: {}", exc)
     audit = AuditLog(remote.audit_file)
@@ -656,6 +660,7 @@ def run(config: ConfigFile, remote: RemoteConfig, source: str | None = None) -> 
     except Exception as exc:
         logger.error("Progetto HMI {} non caricato: {}", project_path, exc)
         return 2
+    backend.recipes_allowed = runtime.license.allows("ricette")
     runtime.start(backend.tag_names())
     try:
         server.start(backend)
@@ -672,6 +677,11 @@ def run(config: ConfigFile, remote: RemoteConfig, source: str | None = None) -> 
     watchdog = QTimer()            # segnali a Python e richiesta di arresto da «Gestione remota»
     watchdog.timeout.connect(lambda: stop_requested(config) and app.quit())
     watchdog.start(500)
+    from scada_core.licensing import TICK_S
+
+    license_timer = QTimer()       # licenza a tempo: ore di utilizzo e scadenza
+    license_timer.timeout.connect(runtime.tick_license)
+    license_timer.start(TICK_S * 1000)
     try:
         code = app.exec()
     finally:

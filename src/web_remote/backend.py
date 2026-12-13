@@ -353,6 +353,7 @@ class Backend(QObject):
         """`subscribe(nomi)` iscrive alla sorgente i tag di un progetto ricaricato."""
         super().__init__(parent)
         self.subscribe = subscribe
+        self.recipes_allowed = True   # dalla licenza (impostato da run)
         self.bus = bus
         self.registry = registry
         self.project_path = Path(project_path)
@@ -458,6 +459,8 @@ class Backend(QObject):
         mostrare. CommandError se non si può fare (il salvataggio non sovrascrive senza `overwrite`)."""
         if not session.can_write:
             raise CommandError("il tuo utente può solo visualizzare")
+        if not self.recipes_allowed:
+            raise CommandError("ricette non incluse nella licenza")
         recipe = self.project.recipe(recipe_id)
         if recipe is None:
             raise CommandError(f"ricetta {recipe_id!r} inesistente")

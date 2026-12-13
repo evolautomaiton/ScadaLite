@@ -1518,13 +1518,16 @@ def test_about_dialog_and_info_menu(bus, registry, tmp_path, monkeypatch):
     menus = {a.text().replace("&", ""): a.menu() for a in window.menuBar().actions()}
     assert list(menus)[-1] == "Info"
     items = [a.text().replace("&", "") for a in menus["Info"].actions() if a.text()]
-    assert items == ["Informazioni su scada-lite…", "Sistema…", "Licenza…", "EULA…", "Licenze GNU di terze parti (LGPL, GPL)…"]
+    assert items == ["Informazioni su scada-lite…", "Sistema…", "Attivazione licenza…", "Termini di licenza…", "EULA…", "Licenze GNU di terze parti (LGPL, GPL)…"]
     opened = []
     monkeypatch.setattr(about.AboutDialog, "exec", lambda self: opened.append(self.tabs.currentIndex()))
+    from hmi.license_dialog import LicenseDialog
+
+    monkeypatch.setattr(LicenseDialog, "exec", lambda self: opened.append("licenza"))
     for action in menus["Info"].actions():
         if action.text():
             action.trigger()
-    assert opened == [0, 1, 2, 3, 4]
+    assert opened == [0, 1, "licenza", 2, 3, 4]
 
 
 def test_viewer_button_opens_log_and_history(bus, registry, tmp_path):

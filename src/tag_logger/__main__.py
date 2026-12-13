@@ -12,6 +12,7 @@ from scada_core.config import ConfigFile
 from scada_core.errors import ConfigError
 from scada_core.logging_setup import setup_logging
 from scada_core.runtime import run_service
+from scada_core.licensing import evaluate
 from scada_core.sources import available_sources, create_source, load_registry
 
 from . import build_logger_service
@@ -28,6 +29,13 @@ def main(argv: list[str] | None = None) -> None:
         config = ConfigFile.load(args.config)
         setup_logging(config.section("logging"), base_dir=config.base_dir, component="logger")
         registry = load_registry(config)
+        status = evaluate(config, tags=len(registry))
+        if not status.allows("storico"):
+            logger.error("Licenza senza storico: registrazione su MariaDB non consentita ({})", status.summary())
+            sys.exit(3)
+        if not status.plc_allowed:
+            logger.error("Licenza: comunicazione PLC non consentita, niente da registrare ({})", status.summary())
+            sys.exit(3)
         source = create_source(args.source or config.data.get("source", "opcua"), registry, config)
         service = build_logger_service(source, config, registry, dry_run=args.dry_run)
     except ConfigError as exc:

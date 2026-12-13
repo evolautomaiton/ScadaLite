@@ -176,11 +176,12 @@ python -m hmi -c config/plant.yaml                           # terminale 3: HMI 
 | `python -m hmi [--project file] [--edit]` | HMI |
 | `python -m web_remote` | accesso remoto alla visualizzazione (HTTPS) |
 | `python -m web_remote gestione` (o `./scada.sh remoto`) | finestra «Gestione remota»: utenti, avvio/arresto del servizio, registro (anche dall'HMI: Modifica → Gestione remota…) |
+| `python -m scada_core.licensing [codice \| stato \| attiva file.lic]` (o `./scada.sh licenza`) | codice richiesta di questo PC, licenza in uso, attivazione |
 | `python -m web_remote utenti aggiungi mario --ruolo operatore` | utenti remoti (anche `elenco`, `password`, `totp`, `ruolo`, `disattiva`, `attiva`, `rimuovi`) |
 
 Tutti accettano `-c <config>`; `--source opcua|mock` usa un unico driver per tutti i tag
 invece delle connessioni di `connections.yaml`. Dopo `pip install` esistono anche
-gli eseguibili `scada-daemon`, `scada-logger`, `scada-hmi`, `scada-opcua-sim`, `scada-remote`, `scada-remote-gui`.
+gli eseguibili `scada-daemon`, `scada-logger`, `scada-hmi`, `scada-opcua-sim`, `scada-remote`, `scada-remote-gui`, `scada-licenza`.
 
 ## Configurazione
 
@@ -615,6 +616,51 @@ sull'HMI locale.
 - File: si servono solo le immagini usate dal progetto.
 - Cache dell'app: l'app installata conserva solo l'interfaccia, mai dati o credenziali.
 
+## Licenze e attivazione
+
+Ogni copia si attiva **senza Internet** con una licenza firmata (Ed25519) legata al PC.
+
+1. Il cliente legge il **codice richiesta** del suo PC: HMI → Info → Attivazione licenza
+   (pulsante Copia), oppure `scada licenza`. Es. `SL1-QSBX-GA4W-7IZC-L3L2-3AJF-UV5P`.
+   Il codice è l'impronta di tre identificativi (Windows: MachineGuid, numero di serie del disco
+   di sistema, nome del computer); la licenza resta valida se ne cambia uno su tre.
+2. Il fornitore emette la licenza con il generatore (progetto separato, che custodisce la chiave
+   privata): seriale, dati del cliente (codice, ragione sociale, indirizzo, e-mail, telefono),
+   edizione, limiti, opzioni, eventuale scadenza o monte ore.
+3. Il cliente incolla il testo o importa il file `.lic` nella stessa finestra (oppure
+   `scada licenza attiva file.lic`). La licenza è salvata in `config/licenza.lic`: l'HMI la
+   applica subito, il daemon entro pochi secondi, l'accesso remoto al riavvio.
+
+Lo SCADA contiene solo la chiave **pubblica** (`PUBLIC_KEY` in `scada_core/licensing.py`):
+può verificare le licenze ma non crearle. Una licenza modificata, di un altro PC o illeggibile
+viene rifiutata e lo SCADA resta in demo.
+
+| | Demo (senza licenza) | Sviluppo | Runtime |
+|---|---|---|---|
+| Esecuzione, allarmi, trend, log | sì | sì | sì |
+| Editor (pagine, tag, macro, ricette), apri/salva progetto | sì | sì | no |
+| Comunicazione con i PLC | **no: dati simulati** | sì¹ | sì¹ |
+| Accesso remoto, storico, ricette | sì | opzioni della licenza | opzioni della licenza |
+| Limite di tag / pagine | nessuno | facoltativo | facoltativo |
+| Scadenza o monte ore | nessuno | facoltativo | facoltativo |
+
+¹ Se il progetto supera i limiti di tag o pagine della licenza, la comunicazione con i PLC si
+disattiva (dati simulati) e l'HMI lo segnala in rosso; l'editor non crea pagine oltre il limite.
+
+- **Runtime**: niente modalità modifica né apri/salva progetto; utenti remoti e cartella dei log
+  restano configurabili (menu Modifica → Gestione remota, Impostazioni).
+- **Licenze a tempo**: la data di riferimento è la più recente tra l'orologio del PC e l'ultima
+  vista (`config/licenza.stato`, sigillato con HMAC): spostare indietro l'orologio non allunga la
+  licenza. Le ore contano il tempo in cui almeno un componente (HMI, daemon, accesso remoto) è
+  acceso. Alla scadenza si torna in demo, senza fermare l'impianto.
+- **Mai dati simulati nello storico**: se i PLC non sono consentiti il daemon non registra su
+  MariaDB e `python -m tag_logger` non parte.
+- I file `config/licenza.*` non sono copiati nei pacchetti Windows (`windows/build.sh`).
+- Limiti noti: la verifica è nel codice Python, che un esperto può modificare; la firma impedisce
+  di *creare* licenze, non di aggirare il controllo. Il deterrente è il seriale, che lega ogni copia
+  a un cliente. Cancellare `licenza.stato` azzera il monte ore (non la data di scadenza già
+  superata se il file c'è): per le prove a tempo conviene la data di scadenza.
+
 ## Estendere
 
 - **Nuovo driver** (Modbus, S7 nativo, altro server): per un protocollo a polling, sottoclasse di
@@ -654,7 +700,7 @@ sull'HMI locale.
 ## Test
 
 ```bash
-pytest                    # 306 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
+pytest                    # 319 test (quelli del servizio remoto richiedono aiohttp); l'HMI gira offscreen (QT_QPA_PLATFORM=offscreen)
 SCADA_TEST_MARIADB=mysql://user:pwd@127.0.0.1:3306/scada_test pytest -m mariadb   # integrazione DB reale
 ```
 
