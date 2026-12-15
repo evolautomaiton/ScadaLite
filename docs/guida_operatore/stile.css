@@ -1,0 +1,69 @@
+/* Guida per l'operatore: A4, caratteri grandi, stampata da Chrome headless */
+@page {
+  size: A4;
+  margin: 15mm 17mm 17mm 17mm;
+  @top-right { content: "scada-lite — Accesso remoto, guida per l'operatore"; font: 8pt "DejaVu Sans", sans-serif; color: #7f8c8d; }
+  @bottom-center { content: counter(page) " / " counter(pages); font: 9pt "DejaVu Sans", sans-serif; color: #566573; }
+}
+@page :first { @top-right { content: none; } }
+
+html { font-family: "DejaVu Sans", "Noto Sans", Arial, sans-serif; font-size: 11pt; line-height: 1.45; color: #1f2d3a; }
+body { margin: 0; counter-reset: passo; }
+code { font-family: "DejaVu Sans Mono", monospace; font-size: 0.95em; background: #f2f4f4; padding: 0 2px; border-radius: 2px; }
+strong { color: #1c2833; }
+
+/* intestazione e dati di accesso */
+.intestazione { border-left: 8px solid #1f618d; padding: 1mm 0 1mm 7mm; margin-bottom: 6mm; }
+.marchio { font-size: 11pt; letter-spacing: 3px; color: #1f618d; font-weight: bold; text-transform: uppercase; }
+.titolo { font-size: 28pt; margin: 1mm 0; color: #1f2d3a; }
+.sottotitolo { font-size: 12pt; color: #566573; margin: 0; }
+.dati { border: 2px solid #1f618d; border-radius: 6px; padding: 3mm 5mm; margin: 0 0 6mm; break-inside: avoid; }
+.dati p { margin: 1mm 0; }
+.dati table.campi { width: 100%; border-collapse: collapse; margin: 2mm 0 3mm; font-size: 11pt; }
+.dati table.campi td { padding: 4mm 2mm 1mm 0; border: none; background: none; vertical-align: bottom; }
+.dati table.campi td:first-child { width: 24mm; font-weight: bold; }
+.dati table.campi td.riga { border-bottom: 1px solid #566573; font-family: "DejaVu Sans Mono", monospace; color: #7f8c8d; }
+
+/* passi numerati */
+h2 { counter-increment: passo; font-size: 14pt; color: #1f2d3a; margin: 7mm 0 2.5mm; padding: 0 0 1.5mm;
+  border-bottom: 1px solid #d5dbdb; break-after: avoid; display: flex; align-items: baseline; gap: 3mm; }
+h2::before { content: counter(passo); flex: none; display: inline-block; width: 9mm; height: 9mm; line-height: 9mm;
+  border-radius: 50%; background: #1f618d; color: #fff; text-align: center; font-size: 13pt; }
+h2 .quando { margin-left: auto; font-size: 9pt; font-weight: normal; color: #9c640c; background: #fef5e7;
+  border-radius: 3px; padding: 0.5mm 2mm; white-space: nowrap; }
+h1.no-num { font-size: 15pt; color: #1f618d; border-bottom: 2px solid #1f618d; padding-bottom: 1.5mm; margin: 9mm 0 3mm;
+  break-before: page; }
+p { margin: 1.5mm 0 2.5mm; orphans: 3; widows: 3; }
+ul, ol { margin: 1mm 0 2.5mm; padding-left: 7mm; }
+li { margin: 1mm 0; }
+
+/* tabella dei problemi */
+table { border-collapse: collapse; width: 100%; margin: 2mm 0 5mm; font-size: 10pt; }
+tr { break-inside: avoid; }
+th { background: #1f618d; color: white; text-align: left; padding: 1.6mm 2.5mm; }
+td { border-bottom: 1px solid #d5dbdb; padding: 1.6mm 2.5mm; vertical-align: top; }
+tbody tr:nth-child(even) td { background: #f7f9f9; }
+td:first-child { font-weight: bold; width: 32%; }
+
+/* figure */
+figure { margin: 3mm 0 4mm; text-align: center; break-inside: avoid; }
+figure img { max-width: 100%; height: auto; }
+figure.telefono img { height: 72mm; width: auto !important; }
+figcaption { font-size: 9pt; color: #566573; margin-top: 1.5mm; }
+.due { display: flex; gap: 8mm; justify-content: center; align-items: flex-end; break-inside: avoid; }
+.due > div { flex: 0 1 auto; }
+.due figure img { height: 72mm; width: auto !important; }
+.affianca { display: flex; gap: 6mm; align-items: flex-start; break-inside: avoid; }
+.affianca > div:first-child { flex: 1; }
+.affianca > div:last-child { flex: none; }
+.affianca figure { margin-top: 0; }
+.affianca figure img { height: 62mm; width: auto !important; }
+
+/* riquadri */
+.box { border-left: 4px solid; border-radius: 3px; padding: 2mm 4mm; margin: 3mm 0 4mm; break-inside: avoid; }
+.box p:last-child, .box ul:last-child { margin-bottom: 0.5mm; }
+.box-title { font-weight: bold; margin: 0 0 1mm; }
+.nota { border-color: #2e86c1; background: #ebf5fb; }
+.nota .box-title { color: #1f618d; }
+.attenzione { border-color: #d68910; background: #fef5e7; }
+.attenzione .box-title { color: #9c640c; }

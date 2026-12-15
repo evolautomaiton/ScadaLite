@@ -72,6 +72,11 @@ python docs/manuale/genera_manuale.py      # dist/Manuale_utente_scada-lite.pdf
 - **Strumenti**: servono il pacchetto `markdown` (dipendenze `dev`) e Chrome o Chromium per la
   stampa in PDF.
 - **Pacchetto Windows**: `windows/build.sh` lo genera e lo include come `MANUALE_UTENTE.pdf`.
+- **Guida per l'operatore dell'accesso remoto**: `python docs/guida_operatore/genera_guida.py`
+  crea `dist/Guida_operatore_accesso_remoto.pdf`, 4 pagine da stampare e consegnare con le
+  credenziali (spazio per indirizzo e utente, app di autenticazione, accesso passo per passo,
+  problemi frequenti). La schermata di accesso è fotografata dalla vera pagina del servizio; nel
+  pacchetto Windows è `GUIDA_OPERATORE_ACCESSO_REMOTO.pdf`.
 - **Test**: un test controlla che ogni oggetto e ogni driver sia documentato.
 
 ## Installazione su Linux

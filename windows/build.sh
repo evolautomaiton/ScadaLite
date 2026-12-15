@@ -13,7 +13,8 @@
 # Oltre al pacchetto completo crea DESTINAZIONE-aggiornamento (e il suo .zip): lo stesso senza
 # config\ e senza l'installer di Python, da copiare sopra un'installazione esistente senza
 # toccarne progetto, impostazioni e ricette (istruzioni in AGGIORNAMENTO.txt).
-# Contenuto: installa.bat, scada.bat, disinstalla.bat, LEGGIMI.txt, MANUALE_UTENTE.pdf, MANUALE_ACCESSO_REMOTO.txt, LICENZA.txt, EULA.txt,
+# Contenuto: installa.bat, scada.bat, disinstalla.bat, LEGGIMI.txt, MANUALE_UTENTE.pdf, MANUALE_ACCESSO_REMOTO.txt,
+# GUIDA_OPERATORE_ACCESSO_REMOTO.pdf, LICENZA.txt, EULA.txt,
 # licenze\, tools\, config\ (senza credenziali, utenti remoti e certificati), sql\,
 # pacchetti\ (scada-lite + dipendenze per Windows 64 bit, Python 3.12), python\ (installer).
 
@@ -81,6 +82,12 @@ if "$PY" "$ROOT/docs/manuale/genera_manuale.py" --pdf "$OUT/MANUALE_UTENTE.pdf" 
     echo "   MANUALE_UTENTE.pdf ($(du -h "$OUT/MANUALE_UTENTE.pdf" | cut -f1))"
 else   # senza Chrome/Chromium o senza il pacchetto markdown il pacchetto si crea lo stesso
     echo "   manuale NON generato: servono Chrome o Chromium e il pacchetto markdown (pip install markdown)" >&2
+fi
+echo "== guida per l'operatore dell'accesso remoto (PDF)"
+if "$PY" "$ROOT/docs/guida_operatore/genera_guida.py" --pdf "$OUT/GUIDA_OPERATORE_ACCESSO_REMOTO.pdf" >/dev/null; then
+    echo "   GUIDA_OPERATORE_ACCESSO_REMOTO.pdf ($(du -h "$OUT/GUIDA_OPERATORE_ACCESSO_REMOTO.pdf" | cut -f1))"
+else
+    echo "   guida NON generata: servono Chrome o Chromium e il pacchetto markdown (pip install markdown)" >&2
 fi
 to_windows "$ROOT/src/hmi/legal/eula.txt" "$OUT/EULA.txt" bom
 mkdir -p "$OUT/licenze"   # licenze GNU delle librerie di terze parti (Qt/PySide6, asyncua, python-can)

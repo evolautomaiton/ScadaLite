@@ -90,6 +90,8 @@ non lo si accende. Tutto si fa dalla finestra Gestione remota (menu Start > SCAD
   2. scheda Servizio: Avvia servizio (si accende anche l'accesso remoto in plant.yaml);
   3. comunicare agli utenti l'indirizzo indicato, es. https://192.168.1.10:8443
 Istruzioni complete per utenti e amministratore: MANUALE_ACCESSO_REMOTO.txt.
+Guida breve da stampare e consegnare agli operatori, con lo spazio per indirizzo e utente:
+GUIDA_OPERATORE_ACCESSO_REMOTO.pdf.
 
 Firewall: perché gli altri PC e i telefoni raggiungano il servizio, serve una regola in
 entrata per la porta TCP 8443, solo per le reti Privata/Dominio (Windows Defender Firewall >
