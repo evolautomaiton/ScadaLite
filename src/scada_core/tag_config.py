@@ -13,6 +13,7 @@ from pathlib import Path
 from .config import ConfigFile
 from .connections import ConnectionSpec, check_connections, connections_path, load_connections, save_connections
 from .errors import ConfigError
+from .formulas import DERIVED_DRIVER, check_derived_tags
 from .models import TagDefinition
 from .registry import TagRegistry, check_tag, read_tag_file, write_tag_file
 
@@ -60,8 +61,9 @@ class TagConfiguration:
         drivers = {spec.name: spec.info for spec in connections}
         default = connections[0].name if connections else ""
         seen: set[str] = set()
+        derived = check_derived_tags(tags, [c.name for c in connections if c.driver == DERIVED_DRIVER], default)
         for tag in tags:
-            problems = check_tag(tag)
+            problems = check_tag(tag) + derived.get(tag.name, [])
             if not tag.name:
                 problems.append("nome vuoto")
             elif tag.name in seen:

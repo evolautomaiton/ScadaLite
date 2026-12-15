@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
 
 from scada_core.connections import DRIVERS, ConnectionSpec
 from scada_core.errors import ConfigError
+from scada_core.formulas import DERIVED_DRIVER, check_derived_tags
 from scada_core.models import AlarmSpec, DataType, LogSpec, TagDefinition
 from scada_core.registry import check_tag, read_tag_file, write_tag_file
 from scada_core.tag_config import TagConfiguration
@@ -179,6 +180,7 @@ class TagForm(QWidget):
         root.addWidget(general)
 
         plc = QGroupBox("Indirizzo nel PLC")
+        self.plc_box = plc
         self.plc_form = QFormLayout(plc)
         self.conn_combo = QComboBox()
         self.address_edit = QLineEdit()
@@ -201,16 +203,22 @@ class TagForm(QWidget):
         for data_type in DataType:
             self.type_combo.addItem(type_label(data_type), data_type.value)  # Qt trasforma le enum str in str
         self.writable_check = QCheckBox("scrivibile dall'HMI")
+        self.write_edit = QLineEdit()
+        self.write_edit.setPlaceholderText("es. Tank_Raw = (value - 2) / 0.1")
+        self.write_edit.setToolTip("Tag calcolati scrivibili: «Tag_destinazione = espressione», dove value è il valore"
+                                   " scritto dall'operatore; il risultato è scritto nel tag destinazione.")
         self.poll_spin = QSpinBox()
         self.poll_spin.setRange(0, 3_600_000)
         self.poll_spin.setSingleStep(100)
         self.poll_spin.setSuffix(" ms")
         self.poll_spin.setToolTip("Tempo di aggiornamento in lettura; 0 = quello della connessione")
         self.plc_form.addRow("Connessione", self.conn_combo)
-        self.plc_form.addRow("Indirizzo", address_row)
+        self.address_label = QLabel("Indirizzo")
+        self.plc_form.addRow(self.address_label, address_row)
         self.plc_form.addRow("", self.address_hint)
         self.plc_form.addRow("Tipo", self.type_combo)
         self.plc_form.addRow("", self.writable_check)
+        self.plc_form.addRow("Formula di scrittura", self.write_edit)
         self.plc_form.addRow("Polling lettura", self.poll_spin)
         root.addWidget(plc)
 
@@ -272,7 +280,7 @@ class TagForm(QWidget):
 
         for signal in (
             self.name_edit.textEdited, self.desc_edit.textEdited, self.unit_edit.textEdited,
-            self.address_edit.textEdited, self.alarm_text.textEdited,
+            self.address_edit.textEdited, self.alarm_text.textEdited, self.write_edit.textEdited,
         ):
             signal.connect(self._changed)
         for signal in (
@@ -317,6 +325,7 @@ class TagForm(QWidget):
         self.address_edit.setText(tag.node_id)
         self.type_combo.setCurrentIndex(self.type_combo.findData(tag.data_type.value))
         self.writable_check.setChecked(tag.writable)
+        self.write_edit.setText(tag.write_formula)
         self.poll_spin.setValue(tag.poll_ms or 0)
         self.log_combo.setCurrentIndex(max(0, self.log_combo.findData(tag.log.mode)))
         self.log_interval.setValue(tag.log.interval_s or 0)
@@ -383,7 +392,12 @@ class TagForm(QWidget):
             poll_ms=self.poll_spin.value() or None,
             log=log,
             alarm=alarm,
+            write_formula=self.write_edit.text().strip() if self.is_derived() else "",
         )
+
+    def is_derived(self) -> bool:
+        info = self.driver()
+        return info is not None and info.name == DERIVED_DRIVER
 
     def _changed(self) -> None:
         if self._loading or self._tag is None:
@@ -410,6 +424,11 @@ class TagForm(QWidget):
         self.address_hint.setText(info.address_help if info is not None else "connessione inesistente")
         self.s7_button.setVisible(info is not None and info.name == "opcua")
         self.browse_button.setVisible(info is not None and info.name == "opcua")
+        derived = self.is_derived()
+        self.plc_box.setTitle("Calcolo" if derived else "Indirizzo nel PLC")
+        self.address_label.setText("Formula" if derived else "Indirizzo")
+        self.plc_form.setRowVisible(self.write_edit, derived)
+        self.plc_form.setRowVisible(self.poll_spin, not derived)
         default_poll = ""
         name = self.conn_combo.currentData()
         spec = next((c for c in self.connections if c.name == name), None)
@@ -810,9 +829,16 @@ class TagManagerDialog(QDialog):
         self._mark_dirty()
 
     # ---- validazione ----
-    def _validate_row(self, row: int) -> None:
+    def _derived_problems(self) -> dict[str, list[str]]:
+        """Controlli dei tag calcolati che richiedono l'intera tabella (tag usati, cicli, scrittura)."""
+        default = self.connections[0].name if self.connections else ""
+        return check_derived_tags(self.tags, [c.name for c in self.connections if c.driver == DERIVED_DRIVER], default)
+
+    def _validate_row(self, row: int, derived: dict[str, list[str]] | None = None) -> None:
         tag = self.tags[row]
-        problems = check_tag(tag)
+        if derived is None:
+            derived = self._derived_problems()
+        problems = check_tag(tag) + derived.get(tag.name, [])
         if not tag.name:
             problems.append("nome vuoto")
         elif sum(1 for t in self.tags if t.name == tag.name) > 1:
@@ -832,8 +858,9 @@ class TagManagerDialog(QDialog):
 
     def _validate_all(self) -> None:
         self.tag_errors = {}
+        derived = self._derived_problems()
         for row in range(len(self.tags)):
-            self._validate_row(row)
+            self._validate_row(row, derived)
 
     def _update_status(self) -> None:
         errors = len(self.tag_errors)

@@ -15,6 +15,7 @@ forma di quel driver.
 | `canopen` | azionamenti, I/O remoti, encoder CANopen | bus CAN |
 | `nmea0183` | GPS, bussole, ecoscandagli, anemometri, AIS, multiplexer | seriale, TCP o UDP |
 | `nmea2000` | motori, serbatoi, batterie, strumenti di bordo, AIS | bus CAN nautico o gateway |
+| `derived` | nessuno: tag calcolati con formule sugli altri tag | — |
 | `mock` | nessuno: valori simulati | — |
 
 I collegamenti fisici (cavi, terminazioni, adattatori) sono descritti nel capitolo
@@ -296,3 +297,59 @@ Il driver `mock` genera valori simulati per i suoi tag, come in DEMO (capitolo
 [Configurazione](#simulazione-demo)). Serve per preparare pagine e prove prima di avere il PLC.
 
 {{impostazioni:mock}}
+
+## Tag calcolati
+
+Il driver `derived` non comunica con alcun dispositivo: i suoi tag hanno come valore il risultato
+di una **formula** sugli altri tag. Servono a correggere o convertire un valore letto dal PLC
+prima di mostrarlo, registrarlo o usarlo per un allarme: scalature, cambi di unità, somme,
+medie, stati ricavati da più segnali.
+
+Si crea una connessione con driver *Tag calcolati* (es. `calcolati`); ogni tag di quella
+connessione ha la formula al posto dell'indirizzo. Nell'editor il riquadro *Indirizzo nel PLC*
+diventa *Calcolo* e il campo *Indirizzo* diventa *Formula*.
+
+{{impostazioni:derived}}
+
+| Esempio di formula | Risultato |
+|---|---|
+| `Tank_Raw * 0.1 + 2` | guadagno e offset |
+| `(Temp_F - 32) / 1.8` | da gradi Fahrenheit a Celsius |
+| `scale(Level_Raw, 0, 27648, 0, 100)` | scala lineare: grezzo 0…27648 → 0…100 % |
+| `max(T1, T2, T3)`, `(T1 + T2) / 2` | calcoli su più tag |
+| `Motor_Running and not Alarm_Active` | condizione (tag Bool) |
+| `bit(Status_Word, 3)` | bit 3 di una parola |
+| `"Blocco" if Fault else "In funzione" if Burner_On else "Pronta"` | testo di stato (tag String) |
+| `tag("Linea1.Velocità") * 60` | tag con un nome che contiene punti o altri simboli |
+
+- **Operatori.** `+ - * /`, `//` (divisione intera), `%` (resto), `**` (potenza), confronti
+  (`== != < <= > >=`), `and`, `or`, `not`, `a if condizione else b`, operatori sui bit
+  `& | ^ ~ << >>` (`^` è lo XOR, non la potenza). Il separatore decimale è il punto.
+- **Funzioni.** `abs`, `min`, `max`, `round(x, cifre)`, `floor`, `ceil`, `trunc`, `sqrt`, `exp`,
+  `log`, `log10`, funzioni trigonometriche (in radianti), `degrees`, `radians`, `hypot`, `int`,
+  `float`, `bool`, `str`, `scale(x, in_min, in_max, out_min, out_max)`, `clamp(x, min, max)`,
+  `bit(x, n)`, `if_(condizione, a, b)`; costanti `pi` ed `e`.
+- **Tipo.** Il risultato è convertito nel tipo del tag: per i tipi interi è arrotondato, per i
+  Bool vale vero se diverso da zero.
+- **Aggiornamento.** Il tag si ricalcola a ogni variazione dei tag usati (il polling non serve).
+  Una formula può usare anche altri tag calcolati, ma senza riferimenti circolari.
+- **Qualità.** Se un tag usato è BAD, anche il tag calcolato è BAD e il motivo indica quale tag
+  manca; un errore di calcolo (divisione per zero, radice di un numero negativo…) rende il tag BAD
+  con la descrizione dell'errore. In DEMO i tag calcolati funzionano sui valori simulati.
+
+**Scrittura.** Un tag calcolato si può scrivere dall'HMI se è segnato *Scrivibile* e ha una
+**formula di scrittura** (colonna `write_formula`) nella forma `Tag_destinazione = espressione`,
+dove `value` è il valore impostato dall'operatore. Il risultato viene scritto nel tag
+destinazione, che deve essere scrivibile. Per esempio, un setpoint mostrato in °F e scritto nel
+PLC in °C:
+
+| Campo | Valore |
+|---|---|
+| Formula | `Boiler_Setpoint * 1.8 + 32` |
+| Formula di scrittura | `Boiler_Setpoint = (value - 32) / 1.8` |
+
+::: nota
+La formula di scrittura deve essere l'inversa della formula di lettura: dopo la scrittura il tag
+calcolato viene ricalcolato dal valore riletto, e se le due formule non corrispondono mostra un
+valore diverso da quello impostato.
+:::

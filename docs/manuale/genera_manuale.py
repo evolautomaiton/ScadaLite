@@ -88,6 +88,8 @@ def settings_table(driver: str) -> str:
     from scada_core.connections import DRIVERS
 
     info = DRIVERS[driver]
+    if not info.fields:
+        return f"La connessione (driver `{driver}`) non ha impostazioni: bastano nome e descrizione."
     rows = [f"Impostazioni della connessione (driver `{driver}`):", "",
             "| Impostazione | Chiave | Predefinito | Descrizione |", "|---|---|---|---|"]
     for item in info.fields:

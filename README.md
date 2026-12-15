@@ -43,6 +43,8 @@ src/
     sources.py         factory/plugin delle sorgenti ("opcua", "mock", ...)
     simulation.py      generatori simulati condivisi (mock e PLC simulato)
     mock_source.py     MockTagSource
+    formulas.py        formule dei tag calcolati: valutatore sicuro (ast), formula di scrittura, controlli
+    derived.py         DerivedTagSource: tag calcolati (driver "derived") sugli altri tag
     logging_setup.py   loguru (+ intercettazione del logging di asyncua/aiomysql)
   plc_daemon/          OpcUaTagSource, backoff, PLC simulato, CLI
   tag_logger/          politiche periodic/on_change, coda a lotti, MariaDBStore, migrazioni
@@ -448,6 +450,34 @@ indirizzo errato rende BAD solo quel tag. L'editor delle connessioni ha la «Pro
 Un nuovo driver (es. Modbus TCP) si aggiunge con `register_connection_driver()` (sorgente) e
 `register_driver()` (campi e validazione degli indirizzi per l'editor).
 
+**Tag calcolati** (driver `derived`, nessuna impostazione): ogni tag della connessione ha una
+formula al posto dell'indirizzo, calcolata a ogni variazione dei tag che usa. Servono a
+correggere o convertire il valore letto prima di mostrarlo, registrarlo o usarlo per gli allarmi.
+
+```yaml
+- name: calcolati
+  driver: derived
+```
+
+| `node_id` (formula) | `data_type` | note |
+|---|---|---|
+| `Tank_Raw * 0.1 + 2` | Real | guadagno e offset |
+| `scale(Level_Raw, 0, 27648, 0, 100)` | Real | scala lineare grezzo → ingegneristico |
+| `(T1 + T2) / 2` | Real | calcolo su più tag |
+| `Motor_Running and not Alarm_Active` | Bool | condizione |
+| `"Blocco" if Fault else "Pronta"` | String | testo di stato |
+
+Operatori aritmetici, confronti, `and/or/not`, `a if c else b`, operatori sui bit; funzioni
+`abs min max round floor ceil trunc sqrt exp log log10 sin cos tan asin acos atan atan2 degrees
+radians hypot int float bool str scale clamp bit if_`; `tag("Nome.con.punti")` per i nomi non
+semplici. La formula è analizzata con `ast` e valutata senza `eval`: niente attributi, import o
+funzioni non elencate. Il risultato è convertito nel tipo del tag (interi arrotondati). Un tag
+usato BAD, o un errore di calcolo, rende BAD il tag calcolato con il motivo. Sono ammesse catene di
+tag calcolati, non i riferimenti circolari (segnalati dall'editor e all'avvio). Con
+`write_formula`, es. `Boiler_Setpoint = (value - 32) / 1.8`, il tag diventa scrivibile: il valore
+impostato è convertito e scritto nel tag destinazione. In DEMO e con `--source` i tag calcolati
+restano calcolati.
+
 ### Tabella tag (`tags.csv` / `tags.xlsx`)
 
 | colonna | obbl. | note |
@@ -457,6 +487,7 @@ Un nuovo driver (es. Modbus TCP) si aggiunge con `register_connection_driver()` 
 | `node_id` (o `address`) | sì | indirizzo nel PLC, es. `ns=3;s="DB_HMI"."Motor_Start"` (in CSV le virgolette si raddoppiano) |
 | `data_type` | sì | nomi Siemens (`Bool`, `Int`, `DInt`, `Real`, `LReal`, `Word`...) o OPC UA (`Int16`, `Float`...) |
 | `writable` | no | `true/false/sì/no/1/0/x`; default false |
+| `write_formula` | no | tag calcolati scrivibili: `Destinazione = espressione con value` |
 | `description`, `unit` | no | |
 | `poll_ms` | no | aggiornamento del singolo tag (una subscription OPC UA per intervallo); vuoto = quello della connessione |
 | `log` | no | registrazione: `off`, `on_change`, `periodic`; vuoto = regole del logger in `plant.yaml` |

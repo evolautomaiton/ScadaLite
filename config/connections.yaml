@@ -14,3 +14,6 @@ connections:
   description: PLC centrale termica
   endpoint: ${PLC2_ENDPOINT:-opc.tcp://127.0.0.1:4841}
   poll_ms: 1000
+- name: calcolati
+  driver: derived
+  description: Tag calcolati con formule sugli altri tag

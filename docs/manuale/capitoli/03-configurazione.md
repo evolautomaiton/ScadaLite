@@ -78,9 +78,10 @@ La scheda **Tag** elenca i tag con ricerca e filtro per connessione. Per ogni ta
 |---|---|---|
 | Nome (`name`) | sì | nome univoco, senza spazi (es. `Tank_Level`) |
 | Connessione (`connection`) | no | connessione del tag; vuota = la prima |
-| Indirizzo (`node_id`) | sì | indirizzo nel PLC, nella forma del driver (es. `HR100`, `D200`, `ns=3;s="DB_HMI"."Livello"`) |
+| Indirizzo (`node_id`) | sì | indirizzo nel PLC, nella forma del driver (es. `HR100`, `D200`, `ns=3;s="DB_HMI"."Livello"`); per i tag calcolati la formula |
 | Tipo (`data_type`) | sì | tipo di dato (tabella seguente) |
 | Scrivibile (`writable`) | no | sì se l'HMI può scriverlo; predefinito no |
+| Formula di scrittura (`write_formula`) | no | solo tag calcolati: `Destinazione = espressione con value` |
 | Descrizione, unità | no | testi mostrati nell'HMI (l'unità compare accanto ai valori) |
 | Polling (`poll_ms`) | no | aggiornamento del singolo tag in millisecondi; vuoto = quello della connessione |
 | Registrazione (`log`) | no | `off`, `on_change` (a ogni variazione) o `periodic` (a intervalli) |
@@ -115,6 +116,12 @@ variabili del PLC come un albero (su un S7-1500: PLC › DataBlocksGlobal › bl
 tipo, accesso e valore attuale. La variabile scelta diventa l'indirizzo del tag, insieme a tipo
 e scrivibilità. Con *Sfoglia OPC UA…* nella barra dei tag si creano più tag in una volta,
 selezionando le variabili con Ctrl o Maiusc.
+
+**Tag calcolati.** Per mostrare un valore convertito o calcolato (scalature, cambi di unità,
+somme, stati) si crea una connessione con driver *Tag calcolati* e vi si aggiungono tag con una
+formula al posto dell'indirizzo, es. `Tank_Raw * 0.1 + 2`. Sono tag come gli altri: si usano
+nelle pagine, si registrano e generano allarmi. Formule e scrittura sono descritte nel capitolo
+[Driver](#tag-calcolati).
 
 **Salva e applica** controlla tutto (nomi, indirizzi secondo il driver, soglie), salva, ricarica
 l'HMI senza riavvio e aggiorna nelle pagine i tag rinominati.

@@ -31,6 +31,7 @@ import yaml
 
 from .config import ConfigFile, expand_env, load_structured_file, replace_file
 from .errors import ConfigError
+from .formulas import FUNCTION_HELP
 
 LEGACY_NAME = "plc"
 _NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -268,6 +269,16 @@ DRIVERS: dict[str, DriverInfo] = {
         "plc_daemon.nmea2000:validate_address",
         "127488.rpm",
         "plc_daemon.nmea2000:probe_connection",
+    ),
+    "derived": DriverInfo(
+        "derived",
+        "Tag calcolati (formule su altri tag: conversioni, scalature, calcoli)",
+        "formula sugli altri tag, es. Tank_Raw * 0.1 + 2, (Temp_F - 32) / 1.8, scale(Level_Raw, 0, 27648, 0, 100),"
+        " max(T1, T2), Motor_Running and not Alarm_Active; tag(\"Nome.con.punti\") per i nomi non semplici."
+        " Funzioni: " + FUNCTION_HELP,
+        (),
+        "scada_core.formulas:validate_formula",
+        "Altro_tag * 1.0",
     ),
     "mock": DriverInfo(
         "mock",

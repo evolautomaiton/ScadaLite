@@ -5,6 +5,7 @@ Colonne obbligatorie: `name, node_id` (o `address`), `data_type`. Facoltative:
 | colonna          | significato                                                          |
 |------------------|----------------------------------------------------------------------|
 | connection       | connessione/PLC del tag (vuota = la prima definita)                  |
+| write_formula    | tag calcolati: formula di scrittura «Destinazione = f(value)»        |
 | writable         | true/false (default false)                                           |
 | description      | descrizione                                                          |
 | unit             | unità di misura                                                      |
@@ -42,6 +43,7 @@ TAG_COLUMNS = (
     "node_id",
     "data_type",
     "writable",
+    "write_formula",
     "description",
     "unit",
     "poll_ms",
@@ -221,6 +223,7 @@ def tag_from_row(cells: Mapping[str, Any]) -> TagDefinition:
             deadband=number("alarm_deadband") or 0.0,
             text=get("alarm_text"),
         ),
+        write_formula=get("write_formula"),
     )
     problems += check_tag(tag)
     if problems:
@@ -272,6 +275,7 @@ def tag_to_row(tag: TagDefinition) -> dict[str, str]:
         "node_id": tag.node_id,
         "data_type": tag.data_type.siemens_name,
         "writable": _fmt(tag.writable),
+        "write_formula": tag.write_formula,
         "description": tag.description,
         "unit": tag.unit,
         "poll_ms": _fmt(tag.poll_ms),

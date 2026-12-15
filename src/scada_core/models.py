@@ -244,6 +244,8 @@ class TagDefinition:
 
     `node_id` è l'indirizzo nel PLC, nel formato del driver della connessione (per OPC UA un
     NodeId, es. `ns=3;s="DB_HMI"."Motor_Start"`). `connection` vuota = prima connessione.
+    Per i tag calcolati (connessione con driver `derived`) `node_id` è la formula e
+    `write_formula` l'eventuale formula inversa per la scrittura.
     """
 
     name: str
@@ -256,6 +258,7 @@ class TagDefinition:
     poll_ms: int | None = None          # None = polling della connessione
     log: LogSpec = field(default_factory=LogSpec)
     alarm: AlarmSpec = field(default_factory=AlarmSpec)
+    write_formula: str = ""             # tag calcolati: «Destinazione = espressione con value»
 
     @property
     def address(self) -> str:
