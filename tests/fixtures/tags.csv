@@ -9,6 +9,7 @@ Tank_Level,plc1,"ns=3;s=""DB_HMI"".""Tank_Level""",Real,false,Livello serbatoio,
 Temperature,plc1,"ns=3;s=""DB_HMI"".""Temperature""",Real,false,Temperatura olio,°C,1000,periodic,10,,,,60,1,Temperatura olio alta
 Batch_Count,plc1,"ns=3;s=""DB_HMI"".""Batch_Count""",DInt,false,Pezzi prodotti,pz,,on_change,,,,,,,
 Recipe_Number,plc1,"ns=3;s=""DB_HMI"".""Recipe_Number""",Int,true,Numero ricetta attiva,,,,,,,,,,
+Batch_Code,plc1,"ns=3;s=""DB_HMI"".""Batch_Code""",String,true,Codice lotto in produzione,,,on_change,,,,,,,
 Boiler_Temp,caldaia,"ns=3;s=""DB_Caldaia"".""Temp""",Real,false,Temperatura acqua caldaia,°C,,periodic,10,,,,85,2,Temperatura caldaia alta
 Boiler_Setpoint,caldaia,"ns=3;s=""DB_Caldaia"".""Setpoint""",Real,true,Setpoint temperatura caldaia,°C,,on_change,,,,,,,
 Boiler_Pressure,caldaia,"ns=3;s=""DB_Caldaia"".""Pressure""",Real,false,Pressione impianto,bar,,periodic,5,,,0.8,2.5,0.1,Pressione caldaia fuori limiti

@@ -101,6 +101,19 @@
           }
         },
         {
+          "id": "in_lotto",
+          "type": "text_input",
+          "x": 40,
+          "y": 520,
+          "width": 260,
+          "height": 56,
+          "tag": "Batch_Code",
+          "label": "Codice lotto",
+          "props": {
+            "max_length": 20
+          }
+        },
+        {
           "id": "slider_setpoint",
           "type": "slider",
           "tag": "Speed_Setpoint",

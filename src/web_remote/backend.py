@@ -41,7 +41,7 @@ from .security import AuditLog, Session
 FLUSH_MS = 250                 # invio dei valori cambiati ai browser
 MOMENTARY_MAX_S = 10.0         # pressione mantenuta da remoto: rilascio forzato dopo…
 PROJECT_CHECK_MS = 5000
-WRITE_TYPES = ("button", "numeric_input", "slider", "knob")
+WRITE_TYPES = ("button", "numeric_input", "text_input", "slider", "knob")
 
 
 class CommandError(Exception):
@@ -311,6 +311,8 @@ class RemoteClient(QObject):
             self._write(spec, page, spec.props.get("value", True))
         elif action == "set" and spec.type == "numeric_input":
             self._write(spec, page, self._numeric(spec, msg.get("value")))
+        elif action == "set" and spec.type == "text_input":
+            self._write(spec, page, self._text(spec, msg.get("value")))
         elif action == "set" and spec.type in ("slider", "knob"):
             self._write(spec, page, self._potentiometer(spec, msg.get("value")))
         else:
@@ -358,6 +360,21 @@ class RemoteClient(QObject):
         if not lo <= number <= hi:
             raise CommandError(f"valore fuori range [{lo:g}, {hi:g}]")
         return number
+
+    def _text(self, spec: WidgetSpec, raw: Any) -> str:
+        """Inserimento testo: stessi controlli dell'HMI (lunghezza massima, niente caratteri di controllo)."""
+        from hmi.widgets.text_input import check_text
+
+        if not isinstance(raw, str):
+            raise CommandError("valore non valido: atteso un testo")
+        try:
+            max_length = max(0, int(spec.props.get("max_length", 0) or 0))
+        except (TypeError, ValueError):
+            max_length = 0
+        try:
+            return check_text(raw, max_length)
+        except TagValueError as exc:
+            raise CommandError(str(exc)) from None
 
     def _potentiometer(self, spec: WidgetSpec, raw: Any) -> Any:
         """Slider e manopola: entro min/max dell'oggetto (default 0..100), arrotondato al passo."""

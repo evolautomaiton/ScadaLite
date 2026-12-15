@@ -154,7 +154,7 @@ def test_dialog_adds_selected_variables_as_tags(qapp, tag_dialog):
         dlg.filter_edit.clear()
         items["Temp"].setSelected(False)
         hmi = open_path(qapp, dlg, "PLC_Simulato", "DataBlocksGlobal", "DB_HMI")
-        assert hmi.childCount() == 10
+        assert hmi.childCount() == 11
         dlg.add_selected()   # niente selezionato: resta aperto
         assert dlg.result() == 0
         items["Burner_On"].setSelected(True)

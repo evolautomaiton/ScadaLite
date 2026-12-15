@@ -41,7 +41,7 @@ def _values() -> dict[str, Any]:
     return {
         "Motor_Start": True, "Motor_Running": True, "Alarm_Active": False, "Reset_Alarm": False,
         "Speed_Setpoint": 1500, "Speed_Actual": 1462.0, "Tank_Level": 67.4, "Temperature": 48.6,
-        "Batch_Count": 1287, "Recipe_Number": 2,
+        "Batch_Count": 1287, "Recipe_Number": 2, "Batch_Code": "L2026-1214-A",
     }
 
 
@@ -150,6 +150,18 @@ def oggetti(out: Path) -> list[str]:
     pad.resize(pad.sizeHint())
     _grab(pad, out / "tastierino.png")
     made.append("tastierino.png")
+
+    operator = TagDefinition("Operator_Code", "ns=3;s=Op", DataType.STRING, writable=True, description="Codice operatore")
+    s = _Scene(580, 80, [operator])
+    s.add("text_input", 20, 12, 300, 56, "Batch_Code", "Codice lotto", max_length=20)
+    s.add("text_input", 350, 12, 210, 56, "Operator_Code", "Codice operatore", password=True)
+    done(s, "inserimento_testo.png", {"Operator_Code": "4711"})
+
+    from hmi.keypad import TextKeyboard  # tastiera a schermo
+    keyboard = TextKeyboard("Codice lotto", "L2026-1214-A", max_length=20)
+    keyboard.resize(keyboard.sizeHint())
+    _grab(keyboard, out / "tastiera.png")
+    made.append("tastiera.png")
 
     s = _Scene(640, 220)
     s.add("slider", 20, 20, 320, 70, "Speed_Setpoint", "Slider orizzontale", min=0, max=3000, step=50)

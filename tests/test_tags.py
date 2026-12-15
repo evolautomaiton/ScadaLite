@@ -197,7 +197,7 @@ async def test_two_simulated_plcs_end_to_end(cfg_dir, free_port, monkeypatch):
     config = load(cfg_dir)
     registry = load_registry_from(cfg_dir)
     targets = simulated_endpoints(config, registry)
-    assert [(name, len(tags)) for name, _url, tags in targets] == [("plc1", 10), ("caldaia", 5)]
+    assert [(name, len(tags)) for name, _url, tags in targets] == [("plc1", 11), ("caldaia", 5)]
     plcs = [SimulatedPlc(tags, url, animate=False) for _name, url, tags in targets]
     for plc in plcs:
         await plc.start()

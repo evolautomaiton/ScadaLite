@@ -97,6 +97,19 @@
           }
         },
         {
+          "id": "in_lotto",
+          "type": "text_input",
+          "x": 270,
+          "y": 300,
+          "width": 260,
+          "height": 56,
+          "tag": "Batch_Code",
+          "label": "Codice lotto",
+          "props": {
+            "max_length": 20
+          }
+        },
+        {
           "id": "bar_speed",
           "type": "bar_gauge",
           "tag": "Speed_Actual",

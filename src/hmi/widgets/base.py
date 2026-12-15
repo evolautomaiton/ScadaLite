@@ -22,7 +22,7 @@ from PySide6.QtCore import QLocale, QPoint, QRect, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QContextMenuEvent, QMouseEvent, QPainter, QPaintEvent, QPen, QResizeEvent
 from PySide6.QtWidgets import QLabel, QWidget
 
-from scada_core.models import TagDefinition, TagValue, parse_bool
+from scada_core.models import DataType, TagDefinition, TagValue, parse_bool
 from scada_core.registry import TagRegistry
 
 from ..project import WidgetSpec
@@ -91,7 +91,7 @@ class HmiWidget(QWidget):
     default_size: ClassVar[tuple[int, int]] = (160, 50)
     default_props: ClassVar[dict[str, Any]] = {}       # props di un widget appena creato dalla palette
     props_schema: ClassVar[tuple[PropDef, ...]] = ()
-    tag_kind: ClassVar[str] = "any"                     # any | bool | numeric | none (nessun tag)
+    tag_kind: ClassVar[str] = "any"                     # any | bool | numeric | string | none (nessun tag)
     needs_writable: ClassVar[bool] = False
     uses_label: ClassVar[bool] = True                   # False: il campo Etichetta non serve
     label_caption: ClassVar[str] = ""                   # nome del campo Etichetta nell'editor ("" = automatico)
@@ -301,6 +301,8 @@ class HmiWidget(QWidget):
             return f"{cls.display_name or cls.type_name} si aspetta un tag Bool, {tag.name} è {tag.data_type.value}"
         if cls.tag_kind == "numeric" and not (tag.data_type.is_numeric or tag.data_type.is_bool):
             return f"{cls.display_name or cls.type_name} si aspetta un tag numerico, {tag.name} è {tag.data_type.value}"
+        if cls.tag_kind == "string" and tag.data_type is not DataType.STRING:
+            return f"{cls.display_name or cls.type_name} si aspetta un tag String, {tag.name} è {tag.data_type.value}"
         if cls.needs_writable and not tag.writable:
             return f"{tag.name} non è scrivibile: il comando resterà disabilitato"
         return ""

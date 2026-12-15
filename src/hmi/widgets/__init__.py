@@ -16,6 +16,7 @@ from .recipe_button import RecipeButtonWidget
 from .slider import KnobWidget, SliderWidget
 from .shapes import EllipseShape, LineShape, PolygonShape, RectShape, ShapeWidget
 from .text import TextWidget
+from .text_input import TextInputWidget
 from .trend import TrendWidget
 from .viewer_button import ViewerButtonWidget
 
@@ -42,6 +43,7 @@ __all__ = [
     "PageButtonWidget",
     "PropDef",
     "RecipeButtonWidget",
+    "TextInputWidget",
     "TextWidget",
     "TrendWidget",
     "UnknownWidget",

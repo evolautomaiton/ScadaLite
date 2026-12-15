@@ -50,7 +50,7 @@ src/
   tag_logger/          politiche periodic/on_change, coda a lotti, MariaDBStore, migrazioni
   web_remote/          accesso remoto: servizio HTTPS (aiohttp), utenti/TOTP/sessioni, client web (PWA)
   hmi/                 TagBus, SourceBridge, finestra, editor, editor dei tag, allarmi, trend, immagini, macro (modello, motore, editor)
-    widgets/           button, led, numeric_display, numeric_input, slider (slider, knob), ais_targets, bar_gauge, gauge, text, image, multistate, shapes (rect, ellipse, polygon, line), trend, page_button, macro_button, recipe_button, viewer_button
+    widgets/           button, led, numeric_display, numeric_input, text_input, slider (slider, knob), ais_targets, bar_gauge, gauge, text, image, multistate, shapes (rect, ellipse, polygon, line), trend, page_button, macro_button, recipe_button, viewer_button
 tests/                 pytest (core, OPC UA end-to-end, logger, HMI offscreen)
   fixtures/            copia fissa della configurazione d'esempio usata dai test
 ```
@@ -589,6 +589,14 @@ tastiera fisica). Disattivandolo si scrive direttamente nel campo e si conferma 
 Con *Pulsanti ▲▼* ai bordi del campo compaiono ▼ e ▲: ogni tocco scrive subito il valore attuale
 ± *Passo ▲▼*, entro minimo e massimo; tenendoli premuti si ripetono. I ▲▼ ci sono anche
 nell'accesso remoto (lì per scrivere si usa la tastiera del telefono o del PC).
+
+**Inserimento testo.** Mostra e modifica un tag String scrivibile (codici lotto, nomi, note).
+Con *Tastiera a schermo* (attiva di default) toccando il campo si apre una tastiera alfanumerica
+con tasti grandi: lettere con le accentate italiane, cifre, ⇧ (maiuscole), *?123* (simboli),
+spazio, ⌫, C, OK e Annulla; si scrive in fondo al testo e funziona anche con la tastiera fisica.
+Disattivandola si scrive nel campo e si conferma con Invio o ✓. *Lunghezza massima* (0 = nessun
+limite) e il divieto di a capo e tabulazioni valgono anche nell'accesso remoto, dove sono
+controllati dal server; *Nascondi testo* mostra • al posto dei caratteri.
 
 **Slider e manopola (potenziometri).** *Slider* è un potenziometro lineare, orizzontale o
 verticale; *Manopola* è un potenziometro rotativo (angolo di rotazione regolabile, default 270°).

@@ -55,7 +55,7 @@ def select(dialog, name):
 
 
 def test_dialog_lists_tags_without_errors(dialog):
-    assert dialog.table.rowCount() == 15 and dialog.tag_errors == {}
+    assert dialog.table.rowCount() == 16 and dialog.tag_errors == {}
     assert dialog.table.item(row_of(dialog, "Tank_Level"), 7).text() == "< 15 · > 85"
     assert dialog.table.item(row_of(dialog, "Tank_Level"), 6).text() == "ogni 5 s"
     dialog.conn_filter.setCurrentIndex(dialog.conn_filter.findData("caldaia"))
@@ -149,7 +149,7 @@ def test_import_merge_replace_and_export(dialog, tmp_path):
         encoding="utf-8",
     )
     added, updated = dialog.import_tags(str(source), "merge")
-    assert (added, updated) == (1, 1) and len(dialog.tags) == 16
+    assert (added, updated) == (1, 1) and len(dialog.tags) == 17
     assert dialog.tags[row_of(dialog, "Tank_Level")].alarm.high == 95
     assert "linea2" in [c.name for c in dialog.connections]  # connessione creata
     added, _ = dialog.import_tags(str(source), "replace")

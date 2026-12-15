@@ -1649,6 +1649,45 @@
       };
     },
 
+    text_input(view) {
+      const s = view.spec, box = el("form", "w-input w-text-input", view.node);
+      const meta = state.tags[s.tag] || {};
+      if (caption(s)) el("div", "w-caption", box).textContent = caption(s);
+      const row = el("div", "w-input-row", box);
+      const input = el("input", "", row);
+      input.type = prop(s, "password", false) ? "password" : "text";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.placeholder = prop(s, "placeholder", "") || "";
+      input.style.textAlign = prop(s, "align", "left");
+      input.style.fontSize = Math.max(6, prop(s, "font_size", 16)) + "px";
+      input.style.fontWeight = prop(s, "bold", false) ? "bold" : "normal";
+      const maxLength = Math.max(0, parseInt(prop(s, "max_length", 0), 10) || 0);
+      if (maxLength) input.maxLength = maxLength;
+      const ok = el("button", "", row);
+      ok.type = "submit";
+      ok.textContent = "✓";
+      let editing = false;
+      input.addEventListener("focus", () => { editing = true; input.select(); });
+      input.addEventListener("blur", () => { editing = false; view.update(); });
+      box.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const text = input.value;
+        if (maxLength && text.length > maxLength) { toast(`Testo troppo lungo: massimo ${maxLength} caratteri`, true); return; }
+        if (await command(view, "set", { value: text })) { editing = false; input.blur(); }
+      });
+      view.draw = () => {
+        const writable = canWrite() && meta.writable;
+        input.disabled = ok.disabled = !writable;
+        input.title = !canWrite() ? "Il tuo utente può solo visualizzare" : maxLength ? `massimo ${maxLength} caratteri` : "";
+        if (!editing) {
+          const v = tagValue(s.tag);
+          input.value = v && v[0] !== null && v[0] !== undefined ? String(v[0]) : "";
+          input.style.color = isStale(s.tag) ? STALE : prop(s, "color", "#e6e6e6");
+        }
+      };
+    },
+
     ais_targets(view) { aisTargets(view); },
     slider(view) { potentiometer(view, "slider"); },
     knob(view) { potentiometer(view, "knob"); },

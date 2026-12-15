@@ -62,6 +62,28 @@ Con **Pulsanti ▲▼** ai lati del campo compaiono ▼ e ▲: ogni tocco scrive
 
 {{proprieta:numeric_input}}
 
+### Inserimento testo
+
+![Inserimento testo, normale e con il testo nascosto](img/inserimento_testo.png)
+
+Mostra e modifica il valore di un tag **String** scrivibile: codici lotto, nomi di ricetta, note
+dell'operatore. *Lunghezza massima* limita i caratteri (0 = nessun limite); conviene indicarla
+quando il tag nel PLC ha una lunghezza fissa (es. `HR200[20]` in Modbus, `D200[20]` in Omron).
+A capo e tabulazioni non sono ammessi.
+
+Con **Tastiera a schermo** (attiva di default) toccando il campo si apre una tastiera a tasti
+grandi, pensata per i pannelli touch: lettere con le accentate italiane, cifre, maiuscole (⇧),
+simboli (*?123*) e spazio. Si scrive in fondo al testo: ⌫ cancella l'ultimo carattere, *C* tutto
+il testo. Funziona anche con la tastiera fisica. Disattivandola si scrive direttamente nel campo e
+si conferma con Invio o ✓.
+
+Con **Nascondi testo** il campo e la tastiera mostrano • al posto dei caratteri, per codici e
+password.
+
+![Tastiera a schermo](img/tastiera.png)
+
+{{proprieta:text_input}}
+
 ### Slider e manopola
 
 ![Slider orizzontale e verticale, manopola](img/slider_manopola.png)
