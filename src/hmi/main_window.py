@@ -65,11 +65,12 @@ from .macro_engine import MacroEngine, run_key
 from .page_lock import DEFAULT_LOCK_MINUTES, MIN_LENGTH, UnlockTracker, hash_password, verify_password
 from .page_lock_ui import LockScreen, PasswordDialog
 from .params import params_key, substitute, substitute_text
-from .project import HmiProject, PageSpec, WidgetSpec
+from .project import PAGE_FITS, HmiProject, PageSpec, WidgetSpec
 from .tag_bus import TagBus
 from .widgets import (
     WIDGET_TYPES,
     HmiWidget,
+    ImageWidget,
     MacroButtonWidget,
     PageButtonWidget,
     RecipeButtonWidget,
@@ -320,25 +321,84 @@ class PageCanvas(QWidget):
         menu.addAction("Proprietà…", lambda: self.edit_properties(widget))
         menu.addAction("Duplica", lambda: self.duplicate_widget(widget))
         menu.addSeparator()
-        menu.addAction("Porta in primo piano", lambda: self._restack(widget, top=True))
-        menu.addAction("Porta sullo sfondo", lambda: self._restack(widget, top=False))
+        index, last = self.widgets.index(widget), len(self.widgets) - 1
+        for text, where, enabled in (
+            ("Porta in primo piano", "top", index < last),
+            ("Porta avanti", "up", index < last),
+            ("Porta indietro", "down", index > 0),
+            ("Porta sullo sfondo", "bottom", index > 0),
+        ):
+            menu.addAction(text, lambda w=where: self.restack(widget, w)).setEnabled(enabled)
+        if isinstance(widget, ImageWidget):
+            action = menu.addAction("Usa come sfondo della pagina", lambda: self.use_as_background(widget))
+            action.setEnabled(bool(widget.prop("file")))
+        covered = self.widgets_at(self.mapFromGlobal(global_pos))
+        others = [w for w in reversed(covered) if w is not widget]
+        if others:   # oggetti nascosti sotto (o sopra) questo: selezionabili anche se coperti
+            select_menu = menu.addMenu("Seleziona oggetto qui sotto")
+            for other in others:
+                name = other.display_name or other.type_name
+                select_menu.addAction(f"{other.spec.id} ({name})", lambda o=other: self.select(o))
         menu.addSeparator()
         menu.addAction("Elimina", lambda: self.remove_widget(widget))
         menu.exec(global_pos)
 
-    def _restack(self, widget: HmiWidget, *, top: bool) -> None:
-        """L'ordine nella lista del progetto è l'ordine Z: l'ultimo sta sopra."""
+    def widgets_at(self, pos: QPoint) -> list[HmiWidget]:
+        """Widget che contengono il punto, dal più in basso al più in alto."""
+        return [w for w in self.widgets if w.geometry().contains(pos)]
+
+    def restack(self, widget: HmiWidget, where: str) -> bool:
+        """Cambia l'ordine Z: top | bottom | up | down. L'ordine nella lista del progetto è l'ordine Z.
+
+        up/down scavalcano il primo oggetto sovrapposto sopra/sotto (scavalcare uno che non
+        si tocca non cambierebbe nulla a schermo); se nessuno si sovrappone, un posto.
+        """
+        index = self.widgets.index(widget)
+        last = len(self.widgets) - 1
+        if where == "top":
+            target = last
+        elif where == "bottom":
+            target = 0
+        elif where in ("up", "down"):
+            step = 1 if where == "up" else -1
+            others = range(index + 1, last + 1) if step > 0 else range(index - 1, -1, -1)
+            overlapping = [i for i in others if self.widgets[i].geometry().intersects(widget.geometry())]
+            target = overlapping[0] if overlapping else index + step
+        else:
+            raise ValueError(where)
+        target = min(max(0, target), last)
+        if target == index:
+            return False
+        self.widgets.pop(index)
+        self.widgets.insert(target, widget)
         self.page.widgets.remove(widget.spec)
-        self.widgets.remove(widget)
-        if top:
-            self.page.widgets.append(widget.spec)
-            self.widgets.append(widget)
+        self.page.widgets.insert(target, widget.spec)
+        if target == last:
             widget.raise_()
         else:
-            self.page.widgets.insert(0, widget.spec)
-            self.widgets.insert(0, widget)
-            widget.lower()
+            widget.stackUnder(self.widgets[target + 1])
         self.changed.emit()
+        return True
+
+    def use_as_background(self, widget: HmiWidget) -> bool:
+        """Sposta l'immagine nello sfondo della pagina (sotto tutti gli oggetti, non selezionabile)."""
+        file = str(widget.prop("file") or "")
+        if not file:
+            return False
+        if self.page.background_image and self.page.background_image != file:
+            answer = QMessageBox.question(
+                self.window(), "Sfondo della pagina",
+                f"La pagina ha già lo sfondo «{self.page.background_image}».\nSostituirlo con «{file}»?",
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
+        fit = str(widget.prop("fit", "contain"))
+        self.page.background_image = file
+        self.page.background_fit = fit if fit in PAGE_FITS else "cover"
+        self.remove_widget(widget)
+        self.update()
+        self.page_changed.emit()
+        return True
 
     # ---- eventi in modalità modifica ------------------------------------------
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -689,7 +749,23 @@ class MainWindow(QMainWindow):
         self.delete_action = self._add_action(
             edit_menu, "&Elimina", QKeySequence.StandardKey.Delete, lambda: self._on_selected(lambda c: c.remove_widget(c.selected))
         )
-        self.selection_actions = (self.properties_action, self.duplicate_action, self.delete_action)
+        edit_menu.addSeparator()
+        self.raise_top_action = self._add_action(
+            edit_menu, "Porta in pri&mo piano", QKeySequence("Alt+Home"), lambda: self._restack_selected("top")
+        )
+        self.raise_action = self._add_action(
+            edit_menu, "Porta &avanti", QKeySequence("Alt+PgUp"), lambda: self._restack_selected("up")
+        )
+        self.lower_action = self._add_action(
+            edit_menu, "Porta i&ndietro", QKeySequence("Alt+PgDown"), lambda: self._restack_selected("down")
+        )
+        self.lower_bottom_action = self._add_action(
+            edit_menu, "Porta sullo s&fondo", QKeySequence("Alt+End"), lambda: self._restack_selected("bottom")
+        )
+        self.selection_actions = (
+            self.properties_action, self.duplicate_action, self.delete_action,
+            self.raise_top_action, self.raise_action, self.lower_action, self.lower_bottom_action,
+        )
         edit_menu.addSeparator()
         self.tags_action = self._add_action(edit_menu, "&Tag e connessioni…", QKeySequence("Ctrl+Shift+T"), self.open_tag_manager)
         self.macros_action = self._add_action(edit_menu, "&Macro…", QKeySequence("Ctrl+M"), self.open_macro_editor)
@@ -758,6 +834,11 @@ class MainWindow(QMainWindow):
             (self.properties_action, "Proprietà oggetto"),
             (self.duplicate_action, "Duplica"),
             (self.delete_action, "Elimina oggetto"),
+            (None, ""),
+            (self.raise_top_action, "▲▲"),
+            (self.raise_action, "▲"),
+            (self.lower_action, "▼"),
+            (self.lower_bottom_action, "▼▼"),
             (None, ""),
             (self.tags_action, "Tag e connessioni"),
             (self.macros_action, "Macro"),
@@ -1138,6 +1219,9 @@ class MainWindow(QMainWindow):
         canvas = self.current_canvas
         if self.edit_mode and canvas is not None and canvas.selected is not None:
             action(canvas)
+
+    def _restack_selected(self, where: str) -> None:
+        self._on_selected(lambda c: c.restack(c.selected, where))
 
     def _update_edit_actions(self) -> None:
         canvas = self.current_canvas

@@ -206,7 +206,10 @@ collegato a un tag, `{value}` e `{unit}` nel testo mostrano il valore e l'unità
 ![Immagine SVG usata come sinottico, con un testo sopra](img/immagine.png){.piccolo}
 
 Mostra un'immagine SVG, PNG o JPG. Portata sullo sfondo fa da sinottico; sopra si possono mettere
-testi, valori e comandi. I file scelti fuori dalla cartella del progetto possono essere copiati in
+testi, valori e comandi. Per un'immagine che fa da sfondo all'intera pagina conviene il tasto
+destro › **Usa come sfondo della pagina**: l'immagine diventa lo sfondo nelle proprietà della
+pagina (con lo stesso adattamento), sotto tutti gli oggetti, e non si può più selezionare per
+sbaglio. I file scelti fuori dalla cartella del progetto possono essere copiati in
 `config\images`, così il progetto resta trasferibile.
 
 {{proprieta:image}}

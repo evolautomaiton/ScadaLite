@@ -542,9 +542,14 @@ modifica le scritture sono bloccate.
   tag non è adatto al widget), etichetta, posizione/dimensioni e le `props` del tipo.
   Un campo vuoto significa "valore predefinito". I tag nuovi vengono sottoscritti subito.
 - Oggetto selezionato: frecce per spostarlo di un passo di griglia (Shift = 1 px),
-  Ctrl+D duplica, Canc elimina, Esc deseleziona; dal tasto destro anche primo piano/sfondo.
+  Ctrl+D duplica, Canc elimina, Esc deseleziona.
+- **Livelli**: *Porta in primo piano* (Alt+Home), *Porta avanti* (Alt+PagSu), *Porta indietro*
+  (Alt+PagGiù), *Porta sullo sfondo* (Alt+Fine) dal tasto destro, dal menu *Modifica* o dalla
+  barra. L'ordine è quello della lista nel progetto (l'ultimo sta sopra); avanti/indietro
+  scavalcano il primo oggetto sovrapposto. Un oggetto coperto si seleziona col tasto destro su
+  quello che lo copre › *Seleziona oggetto qui sotto*.
 - **Barra strumenti** (visibile solo in modifica): nuova/proprietà/elimina pagina, proprietà,
-  duplica ed elimina dell'oggetto selezionato, salva. Gli stessi comandi sono nei menu.
+  duplica, elimina e livelli dell'oggetto selezionato, salva. Gli stessi comandi sono nei menu.
 - **Pagine** (menu *Pagina*): *Nuova pagina…* (Ctrl+T) la inserisce dopo quella corrente con
   le stesse dimensioni; *Sposta a sinistra/destra* (o trascinando la scheda); *Elimina pagina…*
   avvisa se dei pulsanti pagina la usano. L'id della pagina è ricavato dal titolo alla
@@ -620,7 +625,7 @@ Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico,
 | Oggetto | Uso |
 |---|---|
 | **Testo** | testo su più righe con carattere, dimensione, grassetto/corsivo/sottolineato, colori, sfondo, bordo, allineamento. Se collegato a un tag, `{value}` e `{unit}` mostrano il valore (es. `Livello {value} {unit}`). |
-| **Immagine** | SVG, PNG, JPG… con adattamento e opacità. Portata sullo sfondo fa da sinottico; sopra un'immagine si possono mettere testi e comandi. |
+| **Immagine** | SVG, PNG, JPG… con adattamento e opacità. Portata sullo sfondo fa da sinottico; sopra un'immagine si possono mettere testi e comandi. Tasto destro › *Usa come sfondo della pagina* la trasforma nello sfondo della pagina. |
 | **Pulsante pagina** | apre la pagina scelta (elenco delle pagine del progetto). Testo vuoto = titolo della pagina; sulla sua stessa pagina di destinazione prende il "colore pagina attiva", così una barra di navigazione copiata su ogni pagina indica dove ci si trova. |
 | **Gauge** | strumento analogico a lancetta, ad arco di riempimento o entrambi. Si impostano minimo e massimo, intervallo delle tacche di misura (numerate) e di divisione, decimali della scala, ampiezza dell'arco (270° classico, 240° tachimetro, 180° semicerchio, 90° quadrante) e rotazione, fasce colorate (`2400-2700 #f1c40f; 2700-3000 #e74c3c`), colori. *Indicatori aggiuntivi*: setpoint, limiti consigliati… da un tag o con valore fisso, ognuno con etichetta (in legenda col suo valore), colore e forma (triangolo sulla scala, lancetta sottile, tacca lunga, pallino). Fuori scala la lancetta si ferma all'estremo. |
 | **Pulsante macro** | esegue una macro del progetto (vedi sotto), chiedendo la conferma impostata nella macro; mentre la macro è in corso prende il "colore in esecuzione" e ignora altri click. Un tag Bool facoltativo lo colora quando vale TRUE (es. lo stato che la macro comanda). |

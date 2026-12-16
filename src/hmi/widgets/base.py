@@ -360,7 +360,7 @@ class _EditOverlay(QWidget):
             self._press = event.globalPosition().toPoint()
             self._start = self.owner.geometry()
             self._resizing = self._in_handle(event.position().toPoint())
-            self.owner.raise_()
+            # niente raise_(): l'ordine a schermo resta quello del progetto (cambia solo dal menu)
         if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
             self.owner.selected.emit(self.owner)
         event.accept()

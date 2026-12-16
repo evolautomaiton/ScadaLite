@@ -167,13 +167,18 @@ verso i PLC sono bloccati. **Ctrl+S** salva il progetto.
 | Ridimensionare | trascinare l'angolo in basso a destra (aggancio alla griglia) |
 | Proprietà | doppio clic sull'oggetto, tasto destro › *Proprietà…*, oppure Alt+Invio |
 | Duplicare / eliminare | Ctrl+D / Canc |
-| Portare in primo piano o sullo sfondo | tasto destro sull'oggetto |
+| Ordine dei livelli (chi sta sopra) | tasto destro sull'oggetto, menu *Modifica* o barra degli strumenti: *Porta in primo piano* (Alt+Home), *Porta avanti* (Alt+PagSu), *Porta indietro* (Alt+PagGiù), *Porta sullo sfondo* (Alt+Fine) |
+| Selezionare un oggetto coperto | tasto destro sull'oggetto che lo copre › *Seleziona oggetto qui sotto* |
 | Deselezionare | Esc |
 
 Nella finestra **Proprietà** di un oggetto si scelgono: id, **tag di riferimento** (elenco con
 ricerca; un avviso segnala i tag non adatti all'oggetto), etichetta, posizione, dimensioni e le
 proprietà del tipo di oggetto, descritte nel capitolo [Oggetti HMI](#oggetti-hmi). Un campo
 vuoto significa «valore predefinito».
+
+L'ordine dei livelli è quello salvato nel progetto: l'ultimo oggetto aggiunto sta sopra gli
+altri, e selezionare o spostare un oggetto non lo porta in primo piano. *Avanti* e *Indietro*
+lo fanno passare sopra o sotto il primo oggetto con cui si sovrappone.
 
 ### Pagine
 
