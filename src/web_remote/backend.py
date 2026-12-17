@@ -419,6 +419,21 @@ class RemoteClient(QObject):
 
 
 # ---- backend ------------------------------------------------------------------------------------
+def project_cameras(project: HmiProject) -> tuple[set[str], bool]:
+    """Telecamere nominate dagli oggetti del progetto, e se qualcuna è un {parametro} di pop-up
+    (in quel caso il nome si conosce solo all'apertura: si ammettono tutte quelle configurate)."""
+    names: set[str] = set()
+    any_param = False
+    for widget in project.all_widgets():
+        if widget.type == "camera" and widget.props.get("camera"):
+            name = str(widget.props["camera"]).strip()
+            if "{" in name:
+                any_param = True
+            else:
+                names.add(name)
+    return names, any_param
+
+
 class Backend(QObject):
     """Progetto, valori e allarmi condivisi da tutti i client; invia i valori cambiati ogni FLUSH_MS."""
 
@@ -438,6 +453,7 @@ class Backend(QObject):
         self.broadcast = broadcast or (lambda _msg: None)
         self.payload = project_payload(self.project, registry)
         self.files = project_files(self.project)
+        self.cameras = project_cameras(self.project)
         self.alarms = AlarmEngine(registry.alarm_tags())
         self.clients: list[RemoteClient] = []
         self._pending: dict[str, TagValue] = {}
@@ -451,6 +467,10 @@ class Backend(QObject):
         self._project_timer = QTimer(self)
         self._project_timer.timeout.connect(self.check_project)
         self._project_timer.start(PROJECT_CHECK_MS)
+
+    def camera_allowed(self, name: str) -> bool:
+        names, any_param = self.cameras
+        return name in names or any_param
 
     def tag_names(self) -> set[str]:
         return self.project.tag_names() | {t.name for t in self.registry.alarm_tags()}
@@ -617,6 +637,7 @@ class Backend(QObject):
         self.project = project
         self.payload = project_payload(project, self.registry)
         self.files = project_files(project)
+        self.cameras = project_cameras(project)
         if self.subscribe is not None:
             self.subscribe(self.tag_names())
         for client in self.clients:

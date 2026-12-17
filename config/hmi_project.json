@@ -443,6 +443,18 @@
           "props": {
             "page": "trend"
           }
+        },
+        {
+          "id": "cam_demo",
+          "type": "camera",
+          "x": 700,
+          "y": 400,
+          "width": 220,
+          "height": 140,
+          "label": "Telecamera demo",
+          "props": {
+            "camera": "demo"
+          }
         }
       ]
     },

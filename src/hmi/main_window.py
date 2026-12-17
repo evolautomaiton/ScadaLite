@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from scada_core.cameras import CameraHub, cameras_path, current_hub, load_cameras, set_hub
 from scada_core.config import ConfigFile
 from scada_core.errors import ConfigError
 from scada_core.licensing import UNRESTRICTED, LicenseStatus
@@ -69,6 +70,7 @@ from .project import PAGE_FITS, HmiProject, PageSpec, WidgetSpec
 from .tag_bus import TagBus
 from .widgets import (
     WIDGET_TYPES,
+    CameraWidget,
     HmiWidget,
     ImageWidget,
     MacroButtonWidget,
@@ -770,6 +772,7 @@ class MainWindow(QMainWindow):
         self.tags_action = self._add_action(edit_menu, "&Tag e connessioni…", QKeySequence("Ctrl+Shift+T"), self.open_tag_manager)
         self.macros_action = self._add_action(edit_menu, "&Macro…", QKeySequence("Ctrl+M"), self.open_macro_editor)
         self.recipes_action = self._add_action(edit_menu, "R&icette…", QKeySequence("Ctrl+R"), self.open_recipe_editor)
+        self.cameras_action = self._add_action(edit_menu, "Te&lecamere…", QKeySequence(), self.open_camera_editor)
         edit_menu.addSeparator()
         self.remote_action = self._add_action(edit_menu, "Gestione &remota…", QKeySequence(), self.open_remote_manager)
 
@@ -1234,6 +1237,8 @@ class MainWindow(QMainWindow):
             self.macros_action.setEnabled(self.edit_mode)
         if hasattr(self, "recipes_action"):
             self.recipes_action.setEnabled(self.edit_mode)
+        if hasattr(self, "cameras_action"):
+            self.cameras_action.setEnabled(self.edit_mode and self.tag_config is not None)
         if hasattr(self, "remote_action"):
             self.remote_action.setEnabled(self.admin_mode and self.tag_config is not None)
         if hasattr(self, "log_settings_action"):
@@ -1447,6 +1452,40 @@ class MainWindow(QMainWindow):
             self._mark_dirty()
             self._ensure_subscribed()   # i tag delle ricette devono avere un valore da salvare
         return True
+
+    def open_camera_editor(self) -> bool:
+        """Telecamere di cameras.yaml: salvate subito (non fanno parte del progetto HMI)."""
+        from .camera_editor import CameraEditorDialog
+
+        config = self.config
+        if config is None or not self.edit_mode:
+            return False
+        try:
+            cameras = load_cameras(config, raw=True)
+        except ConfigError as exc:
+            QMessageBox.critical(self, "Telecamere", f"{exc}\n\nCorreggere il file a mano prima di modificarlo da qui.")
+            return False
+        dialog = CameraEditorDialog(cameras_path(config), cameras, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return False
+        try:
+            specs = load_cameras(config)
+        except ConfigError as exc:   # es. ${VARIABILE} non definita
+            QMessageBox.warning(self, "Telecamere", f"Telecamere salvate, ma non utilizzabili: {exc}")
+            specs = []
+        hub = current_hub()
+        if hub is None:
+            set_hub(CameraHub(specs))
+        else:
+            hub.reload(specs)
+        self.refresh_cameras()
+        return True
+
+    def refresh_cameras(self) -> None:
+        for canvas in self.canvases + [p.canvas for p in self.popups.values()]:
+            for widget in canvas.widgets:
+                if isinstance(widget, CameraWidget):
+                    widget.refresh_camera()
 
     def run_recipe(self, action: str, recipe_id: str, name: str = "", *, interactive: bool = True) -> str | None:
         """Salva ("save") o carica ("load") una ricetta. Senza `name` lo chiede all'operatore.

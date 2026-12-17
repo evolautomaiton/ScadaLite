@@ -256,6 +256,40 @@ reimpostano in seguito. **Modifica › Ricette…** (Ctrl+R) crea le ricette e n
 
 I valori sono salvati in file leggibili in `config\ricette`, che si possono copiare tra impianti.
 
+### Telecamere
+
+**Modifica › Telecamere…** elenca le telecamere usate dall'oggetto [Telecamera](#telecamera); sono
+salvate in `config\cameras.yaml`, fuori dal progetto HMI, così indirizzi e password non arrivano
+mai ai browser dell'accesso remoto.
+
+| Campo | Significato |
+|---|---|
+| Nome | quello scelto negli oggetti (lettere, cifre, `_ . -`) |
+| Indirizzo | URL dell'istantanea JPEG o del flusso MJPEG, dal manuale della telecamera; `sim` = immagine simulata per le prove |
+| Modo | *Istantanea JPEG* (una foto a ogni intervallo) oppure *Flusso MJPEG* (immagini continue) |
+| Intervallo | ogni quanti secondi si prende un'immagine (anche 0,2 s) |
+| Utente, password | se la telecamera li chiede (autenticazione Basic o Digest); per la password si può usare `${VARIABILE}` |
+| Timeout | attesa massima di una risposta |
+| Verifica il certificato HTTPS | da togliere per le telecamere con un certificato proprio |
+
+**Prova** legge subito un'immagine con i dati scritti e la mostra, oppure dice cosa non va.
+Indirizzi tipici dell'istantanea: Hikvision `http://IP/ISAPI/Streaming/channels/101/picture`,
+Dahua `http://IP/cgi-bin/snapshot.cgi`, Axis `http://IP/axis-cgi/jpg/image.cgi`.
+
+Un'istantanea alla risoluzione piena può pesare 300–800 kB: con più telecamere e intervallo di
+1 secondo il traffico cresce in fretta, soprattutto nell'accesso remoto da rete mobile. Dove la
+telecamera lo permette usa il flusso secondario a bassa risoluzione (Hikvision: canale `102`
+invece di `101`) e un intervallo di 2–5 secondi per le pagine di sola sorveglianza.
+
+Il pacchetto di installazione creato da questa configurazione non contiene le password delle
+telecamere scritte in chiaro: vanno reinserite sul PC dell'impianto (restano quelle indicate come
+`${VARIABILE}`).
+
+::: nota
+Conviene creare sulla telecamera un utente di sola visualizzazione da usare qui. Le telecamere
+RTSP (video H.264) non sono ancora supportate: quasi tutte offrono anche l'istantanea JPEG.
+:::
+
 ### Pagine protette da password
 
 *Proprietà pagina › Protezione › Chiedi una password per aprire la pagina*. La password (almeno

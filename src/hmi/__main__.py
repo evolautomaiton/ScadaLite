@@ -56,6 +56,15 @@ def main(argv: list[str] | None = None) -> None:
         logger.error("Configurazione non valida: {}", exc)
         sys.exit(2)
 
+    from scada_core.cameras import CameraHub, load_cameras, set_hub
+
+    try:
+        cameras = load_cameras(config)
+    except ConfigError as exc:
+        logger.error("Telecamere non caricate: {}", exc)
+        cameras = []
+    camera_hub = CameraHub(cameras)
+    set_hub(camera_hub)
     logger.info("{}", runtime.license.summary())
     bus.history = build_history(config) if runtime.license.allows("storico") else None
     runtime.start(project.tag_names())
@@ -91,6 +100,7 @@ def main(argv: list[str] | None = None) -> None:
     try:
         code = app.exec()
     finally:
+        camera_hub.stop()
         runtime.stop()
     sys.exit(code)
 

@@ -4,6 +4,7 @@ from .base import WIDGET_TYPES, HmiWidget, PropDef, UnknownWidget, create_widget
 from .ais_targets import AisTargetsWidget
 from .bar_gauge import BarGaugeWidget
 from .button import ButtonWidget
+from .camera import CameraWidget
 from .gauge import GaugeWidget
 from .image import ImageWidget
 from .led import LedWidget
@@ -31,6 +32,7 @@ __all__ = [
     "ShapeWidget",
     "SliderWidget",
     "ButtonWidget",
+    "CameraWidget",
     "GaugeWidget",
     "HmiWidget",
     "ImageWidget",

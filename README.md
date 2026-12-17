@@ -25,6 +25,7 @@ indipendenti e comunicano solo attraverso l'interfaccia `TagSource`.
 config/
   plant.yaml           configurazione impianto (una sezione per sottosistema)
   connections.yaml     connessioni ai PLC (una per PLC/driver)
+  cameras.yaml         telecamere dell'oggetto «Telecamera» (istantanee JPEG / MJPEG)
   tags.csv             tabella tag: indirizzo, tipo, connessione, polling, registrazione, allarmi
   hmi_project.json     pagine e widget dell'HMI
   images/              immagini/SVG usate dal progetto HMI (percorsi relativi)
@@ -632,6 +633,7 @@ Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico,
 | **Pulsante ricetta** | salva con un nome i valori attuali dei tag di una ricetta (*Salva*), oppure ne sceglie una salvata, mostra il confronto con i valori attuali e la scrive nei tag (*Carica*). Vedi **Ricette** più sotto. |
 | **Pulsante log / storico** | apre la finestra *Log e storico* sulla scheda scelta; con un tag e la scheda storico mostra subito i dati registrati di quel tag. Funziona anche nell'accesso remoto: lo storico (con esportazione CSV) per tutti gli utenti, i file di log solo per gli operatori. |
 | **Multistato** | un tag numerico (Int, Word, DInt, Bool…) mostrato come uno degli stati programmati: per ogni stato valore, testo, colore di fondo, colore testo, colore bordo, immagine di fondo e lampeggio. Uno stato può valere per *tutti gli altri valori* (es. `Stato {value}?`). Nell'editor: *Aggiungi*, *Duplica* (copia lo stato selezionato con il valore successivo), *Copia su tutti* (porta aspetto, o aspetto e testo, dello stato selezionato su tutti gli altri, da ritoccare poi uno per uno). |
+| **Telecamera** | immagini di una telecamera IP di `cameras.yaml`: istantanea JPEG ricaricata a intervalli o flusso MJPEG, con titolo e ora sovrimpressi, «Segnale assente» se non arrivano immagini nuove, clic = finestra ingrandita. Le immagini si leggono solo mentre l'oggetto è visibile. |
 | **Trend** | una o più serie (tag e colore), intervallo scelto dall'operatore (1 min … 24 h), cursore con ora e valori sotto il mouse, linee interrotte quando la qualità non è GOOD, tag booleani a gradino. |
 
 Testo, immagini e multistato in esercizio non intercettano i click: i comandi sottostanti restano utilizzabili.
@@ -681,6 +683,16 @@ macro già in corso non riparte. Un errore (tag non scrivibile, valore non valid
 la ferma e compare nella barra di stato; i passi già eseguiti restano eseguiti. Interrotta durante
 un impulso (chiusura dell'HMI), il tag viene comunque riportato a FALSE. Nel JSON le macro stanno
 in `macros` (formato descritto in `src/hmi/macros.py`), le macro di pagina in `on_open`/`on_close`.
+
+**Telecamere.** *Modifica → Telecamere…* gestisce `config/cameras.yaml` (chiave `cameras_file` di
+plant.yaml): nome, indirizzo dell'istantanea JPEG o del flusso MJPEG (`sim` = immagine simulata),
+modo, intervallo, utente e password (Basic o Digest; anche `${VARIABILE}`), timeout, verifica del
+certificato HTTPS; *Prova* legge e mostra subito un'immagine. Il progetto HMI nomina solo la
+telecamera. Ogni processo (HMI, accesso remoto) legge ogni telecamera con un solo thread, avviato
+alla prima richiesta e fermato dopo 15 s senza richieste. Nell'accesso remoto il browser chiede
+l'ultima immagine a `/api/camera` (sessione richiesta, solo telecamere usate dal progetto, al
+massimo 2 al secondo, senza prolungare la sessione); indirizzo e password restano sul server.
+L'accesso remoto ricarica `cameras.yaml` quando l'HMI lo salva. RTSP non ancora supportato.
 
 **Ricette.** Una ricetta è un insieme di tag i cui valori si salvano con un nome (es. il formato
 «Vasetto 250 g») e si reimpostano in seguito. *Modifica → Ricette…* (Ctrl+R, in modalità modifica)

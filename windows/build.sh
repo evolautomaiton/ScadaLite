@@ -107,6 +107,26 @@ to_windows "$HERE/ambiente.env.esempio" "$OUT/config/ambiente.env.esempio"
 if [[ -f "$OUT/config/plant.yaml" ]]; then   # accesso remoto spento: si accende sul PC dell'impianto
     PYTHONPATH="$ROOT/src" "$PY" -c 'import sys; from web_remote.control import set_enabled; set_enabled(sys.argv[1], False)' \
         "$OUT/config/plant.yaml"
+    # password delle telecamere scritte in chiaro: tolte (restano quelle come ${VARIABILE})
+    PYTHONPATH="$ROOT/src" "$PY" - "$OUT/config/plant.yaml" <<'EOF'
+import sys
+from scada_core.cameras import cameras_path, load_cameras, save_cameras
+from scada_core.config import ConfigFile
+config = ConfigFile.load(sys.argv[1])
+path = cameras_path(config)
+inside = path.resolve().is_relative_to(config.base_dir.resolve())
+if not inside:
+    print("   ATTENZIONE: cameras_file fuori dalla cartella config, password non controllate:", path)
+elif path.exists():
+    specs = load_cameras(config, raw=True)
+    cleared = [s.name for s in specs if s.password and not s.password.strip().startswith("${")]
+    for spec in specs:
+        if spec.name in cleared:
+            spec.password = ""
+    if cleared:
+        save_cameras(path, specs)
+        print("   password delle telecamere tolte dal pacchetto:", ", ".join(cleared))
+EOF
 fi
 
 echo "== pacchetto scada-lite"

@@ -257,3 +257,32 @@ def test_log_and_history_views(service):
     events = [json.loads(line) for line in service["audit"].read_text().splitlines()]
     assert any(e["event"] == "log_view" and e["file"] == "daemon.log" for e in events)
     assert any(e["event"] == "history_query" and e["user"] == "vera" for e in events)
+
+
+# ---- accesso remoto -----------------------------------------------------------------------------------
+def test_remote_camera_endpoint(service):
+    from scada_core.cameras import CameraHub, CameraSpec
+
+    server, base = service["server"], service["base"]
+    hub = CameraHub([CameraSpec("demo", url="sim", interval_s=0.2), CameraSpec("privata", url="sim")])
+    server.cameras = hub
+    server.backend.cameras = ({"demo"}, False)          # solo le telecamere usate dal progetto
+
+    async def scenario():
+        async with client_session() as http:
+            assert (await http.get(f"{base}/api/camera?name=demo")).status == 401
+            await login(http, base, "vera", service["secrets"]["vera"])
+            response = await http.get(f"{base}/api/camera?name=demo")
+            body = await response.read()
+            assert response.status == 200 and body.startswith(b"<svg")
+            assert response.headers["Content-Type"] == "image/svg+xml" and "sandbox" in response.headers["Content-Security-Policy"]
+            assert response.headers["X-Camera-Interval"] == "0.5" and response.headers["X-Camera-Stale"] == "0"
+            assert response.headers["Cache-Control"] == "no-store"
+            assert (await http.get(f"{base}/api/camera?name=privata")).status == 404
+            assert (await http.get(f"{base}/api/camera?name=boh")).status == 404
+
+    try:
+        run_client(scenario)
+    finally:
+        hub.stop()
+

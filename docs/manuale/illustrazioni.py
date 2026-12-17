@@ -8,6 +8,7 @@ non dipendono dal progetto dell'impianto in `config/`.
 from __future__ import annotations
 
 import math
+import time
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -249,6 +250,21 @@ def oggetti(out: Path) -> list[str]:
     s.add("recipe_button", 670, 15, 170, 40, None, "", recipe="formato", action="load").set_recipes(
         {recipe.id: recipe.name for recipe in project.recipes})
     done(s, "pulsanti_navigazione.png")
+
+    from scada_core.cameras import CameraHub, CameraSpec, set_hub  # telecamera simulata
+
+    hub = CameraHub([CameraSpec("ingresso", url="sim", interval_s=0.2)])
+    set_hub(hub)
+    s = _Scene(380, 230)
+    camera = s.add("camera", 20, 15, 340, 200, None, "Cancello ingresso", camera="ingresso")
+    deadline = time.monotonic() + 5
+    while camera.view.image.isNull() and time.monotonic() < deadline:
+        camera.view.poll(force=True)   # la scena non è mostrata a schermo
+        QApplication.processEvents()
+        time.sleep(0.02)
+    done(s, "telecamera.png")
+    set_hub(None)
+    hub.stop()
 
     ais = TagDefinition("AIS_Targets", "AIS.targets", DataType.STRING)
     s = _Scene(720, 420, [ais])

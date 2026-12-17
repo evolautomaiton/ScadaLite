@@ -1,0 +1,9 @@
+# Telecamere (istantanee JPEG o flussi MJPEG via HTTP/HTTPS). Scritto dall'HMI
+# (Modifica > Telecamere…), modificabile anche a mano. url: sim = immagine simulata.
+# Le password si possono indicare come ${VARIABILE} d'ambiente, così non restano in chiaro.
+cameras:
+- name: demo
+  description: Telecamera simulata (prove senza telecamera)
+  url: sim
+  mode: snapshot
+  interval_s: 1

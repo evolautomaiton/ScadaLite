@@ -31,6 +31,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import quote
 
 from aiohttp import WSMsgType, web
 from loguru import logger
@@ -50,6 +51,7 @@ REMOTE_RECORDS_MAX = 20000
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; "
        "font-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
+CAMERA_MIN_INTERVAL_S = 0.5       # telecamere: al browser al massimo 2 immagini al secondo
 FAIL_DELAY_S = 1.0                 # ritardo delle risposte di login fallite
 MAX_SESSIONS_PER_USER = 5
 COMMANDS_PER_SECOND = 20
@@ -129,9 +131,11 @@ class ClientConn:
 
 class RemoteServer:
     def __init__(self, remote: RemoteConfig, users: UserStore, audit: AuditLog, ssl_context: Any,
-                 invoker: QtInvoker, history: Any = None, log_dir: Path | None = None) -> None:
-        """`log_dir`: cartella dei log consultabile dal «Pulsante log / storico» (solo operatori)."""
+                 invoker: QtInvoker, history: Any = None, log_dir: Path | None = None, cameras: Any = None) -> None:
+        """`log_dir`: cartella dei log consultabile dal «Pulsante log / storico» (solo operatori).
+        `cameras`: CameraHub delle telecamere (oggetto «Telecamera»)."""
         self.remote = remote
+        self.cameras = cameras
         self.log_dir = Path(log_dir) if log_dir is not None else None
         self.users = users
         self.audit = audit
@@ -223,6 +227,7 @@ class RemoteServer:
         app.router.add_get("/api/session", self.session_info)
         app.router.add_get("/api/file", self.project_file)
         app.router.add_get("/api/history", self.history)
+        app.router.add_get("/api/camera", self.camera)
         app.router.add_get("/api/logs", self.log_files)
         app.router.add_get("/api/log", self.log_file)
         app.router.add_get("/api/records", self.records)
@@ -277,8 +282,8 @@ class RemoteServer:
             return None
         return token, session
 
-    def _require(self, request: web.Request, *, csrf: bool = False) -> tuple[str, Session]:
-        found = self._session(request)
+    def _require(self, request: web.Request, *, csrf: bool = False, touch: bool = True) -> tuple[str, Session]:
+        found = self._session(request, touch=touch)
         if found is None:
             raise web.HTTPUnauthorized(text="sessione scaduta")
         if csrf and (not self._origin_ok(request) or request.headers.get("X-CSRF-Token") != found[1].csrf):
@@ -375,6 +380,34 @@ class RemoteServer:
         if path.suffix.lower() == ".svg":    # un SVG aperto da solo non esegue script
             headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
         return web.FileResponse(path, headers=headers)
+
+    async def camera(self, request: web.Request) -> web.StreamResponse:
+        """Ultima immagine di una telecamera usata dal progetto. Il browser la richiede di nuovo
+        dopo X-Camera-Interval secondi; indirizzo e credenziali della telecamera restano qui."""
+        self._require(request, touch=False)   # il ricaricamento automatico non conta come attività
+        name = request.query.get("name", "")[:64]
+        hub = self.cameras
+        feed = hub.get(name) if hub is not None and self.backend.camera_allowed(name) else None
+        if feed is None:
+            raise web.HTTPNotFound(text="telecamera non configurata")
+        feed.touch()
+        frame = feed.latest()
+        deadline = time.monotonic() + feed.spec.timeout_s + 1
+        while frame is None and not feed.error and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)    # prima richiesta: il thread della telecamera sta partendo
+            frame = feed.latest()
+        interval = f"{max(CAMERA_MIN_INTERVAL_S, feed.spec.interval_s):g}"
+        if frame is None:
+            return web.json_response({"error": feed.error or "nessuna immagine"}, status=503,
+                                     headers={"X-Camera-Interval": interval})
+        stale = time.time() - frame.stamp > feed.stale_after()
+        headers = {"Content-Type": frame.content_type, "X-Camera-Interval": interval,
+                   "X-Camera-Stamp": f"{frame.stamp:.3f}", "X-Camera-Stale": "1" if stale else "0"}
+        if stale and feed.error:
+            headers["X-Camera-Error"] = quote(feed.error[:200])
+        if frame.content_type == "image/svg+xml":
+            headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        return web.Response(body=frame.data, headers=headers)
 
     async def history(self, request: web.Request) -> web.StreamResponse:
         self._require(request)
@@ -654,7 +687,27 @@ def run(config: ConfigFile, remote: RemoteConfig, source: str | None = None) -> 
     audit = AuditLog(remote.audit_file)
     from scada_core.log_paths import log_dir
 
-    server = RemoteServer(remote, users, audit, context, QtInvoker(), bus.history, log_dir(config))
+    from scada_core.cameras import CameraHub, cameras_path, load_cameras
+
+    try:
+        cameras = CameraHub(load_cameras(config))
+    except ConfigError as exc:
+        logger.error("Telecamere non caricate: {}", exc)
+        cameras = CameraHub()
+    server = RemoteServer(remote, users, audit, context, QtInvoker(), bus.history, log_dir(config), cameras)
+    camera_file = cameras_path(config)
+    camera_mtime = [camera_file.stat().st_mtime if camera_file.exists() else None]
+
+    def check_cameras() -> None:   # cameras.yaml salvato dall'HMI: si ricarica
+        mtime = camera_file.stat().st_mtime if camera_file.exists() else None
+        if mtime == camera_mtime[0]:
+            return
+        camera_mtime[0] = mtime
+        try:
+            cameras.reload(load_cameras(config))
+            logger.info("Telecamere ricaricate per l'accesso remoto")
+        except ConfigError as exc:
+            logger.warning("Telecamere non ricaricate: {}", exc)
     try:
         backend = Backend(bus, runtime.registry, project_path, audit, broadcast=server.broadcast, subscribe=runtime.subscribe)
     except Exception as exc:
@@ -679,6 +732,9 @@ def run(config: ConfigFile, remote: RemoteConfig, source: str | None = None) -> 
     watchdog.start(500)
     from scada_core.licensing import TICK_S
 
+    camera_timer = QTimer()
+    camera_timer.timeout.connect(check_cameras)
+    camera_timer.start(5000)
     license_timer = QTimer()       # licenza a tempo: ore di utilizzo e scadenza
     license_timer.timeout.connect(runtime.tick_license)
     license_timer.start(TICK_S * 1000)
@@ -686,6 +742,7 @@ def run(config: ConfigFile, remote: RemoteConfig, source: str | None = None) -> 
         code = app.exec()
     finally:
         server.stop()
+        cameras.stop()
         runtime.stop()
         audit.write("service_stop")
         clear_pid(config)

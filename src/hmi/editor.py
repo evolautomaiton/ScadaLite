@@ -881,6 +881,19 @@ class _PropField:
             self.editor.setCurrentIndex(max(0, self.editor.findData(target)))
             if not recipes:
                 self.editor.setToolTip("Nessuna ricetta nel progetto: creale da Modifica > Ricette…")
+        elif kind == "camera":
+            from scada_core.cameras import current_hub
+
+            hub = current_hub()
+            names = hub.names if hub is not None else []
+            self.editor = QComboBox()
+            self.editor.setEditable(True)   # nelle pop-up anche {parametro}
+            self.editor.addItem("")
+            self.editor.addItems(names)
+            self.editor.setCurrentText(str(shown or ""))
+            self.editor.lineEdit().setPlaceholderText("scegliere una telecamera")
+            if not names:
+                self.editor.setToolTip("Nessuna telecamera configurata: aggiungile da Modifica > Telecamere…")
         elif kind == "color":
             self.editor = _ColorEdit(str(current) if present and current else "", default)
         elif kind == "text":
@@ -929,6 +942,10 @@ class _PropField:
         elif d.kind in ("page", "macro", "recipe"):
             value = self.editor.currentData() or None  # type: ignore[attr-defined]
             if value is None:
+                return False, None
+        elif d.kind == "camera":
+            value = self.editor.currentText().strip()  # type: ignore[attr-defined]
+            if not value:
                 return False, None
         elif d.kind == "series":
             series = self.editor.value()  # type: ignore[attr-defined]

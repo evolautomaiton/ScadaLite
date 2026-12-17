@@ -5,6 +5,7 @@
 
 tags_file: tags.csv          # oppure tags.xlsx (primo foglio, o tags_sheet: "Nome")
 connections_file: connections.yaml   # PLC/driver; ogni tag indica la sua connessione
+cameras_file: cameras.yaml           # telecamere dell'oggetto «Telecamera» (Modifica > Telecamere…)
 source: opcua                # driver usato se connections_file non esiste (--source lo forza per tutti i tag)
 
 logging:

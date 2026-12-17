@@ -588,6 +588,82 @@
   $("alarms-close").addEventListener("click", () => $("alarms").classList.add("hidden"));
 
   // ---- oggetti -----------------------------------------------------------------------------------
+  // ---- telecamera: il server manda l'ultima immagine e dice fra quanto chiederne un'altra ----------
+  function cameraView(view) {
+    const s = view.spec, name = String(prop(s, "camera", "") || "").trim();
+    const box = el("div", "cam-box", view.node);
+    const img = el("img", "", box);
+    img.alt = "";
+    img.draggable = false;
+    img.style.objectFit = { contain: "contain", cover: "cover", stretch: "fill" }[prop(s, "fit", "contain")] || "contain";
+    if (s.label) el("div", "cam-title", box).textContent = s.label;
+    const stamp = el("div", "cam-time", box);
+    const status = el("div", "cam-status", box);
+    const showTime = prop(s, "show_time", true);
+    const zoomed = [];          // immagini delle finestre ingrandite aperte
+    let url = "", timer = 0, stopped = false;
+    const setStatus = (text) => { status.textContent = text; status.hidden = !text; };
+    setStatus(name ? "In attesa dell'immagine…" : "Nessuna telecamera scelta");
+    async function tick() {
+      if (stopped || !name) return;
+      if (document.hidden) { timer = setTimeout(tick, 1000); return; }
+      let next = 3000;
+      try {
+        const resp = await fetch("/api/camera?name=" + encodeURIComponent(name), { credentials: "same-origin", cache: "no-store" });
+        next = Math.min(60, Math.max(0.5, parseFloat(resp.headers.get("X-Camera-Interval")) || 3)) * 1000;
+        if (resp.status === 401) { stopped = true; return; }
+        if (!resp.ok) {
+          let text = resp.status === 404 ? "Telecamera non configurata" : "Segnale assente";
+          try { const body = await resp.json(); if (body.error && resp.status !== 404) text += "\n" + body.error; } catch (e) { /* testo semplice */ }
+          setStatus(text);
+          box.classList.add("lost");
+        } else {
+          const blob = await resp.blob();
+          if (stopped) return;
+          const old = url;
+          url = URL.createObjectURL(blob);
+          img.src = url;
+          for (const z of zoomed) z.src = url;
+          if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
+          const lost = resp.headers.get("X-Camera-Stale") === "1";
+          box.classList.toggle("lost", lost);
+          const error = decodeURIComponent(resp.headers.get("X-Camera-Error") || "");
+          setStatus(lost ? "Segnale assente" + (error ? "\n" + error : "") : "");
+          const t = parseFloat(resp.headers.get("X-Camera-Stamp"));
+          stamp.textContent = showTime && t ? new Date(t * 1000).toLocaleString() : "";
+          stamp.hidden = !stamp.textContent;
+        }
+      } catch (e) {
+        setStatus("Segnale assente");
+        box.classList.add("lost");
+      }
+      if (!stopped) timer = setTimeout(tick, next);
+    }
+    stamp.hidden = true;
+    tick();
+    if (prop(s, "zoom", true) && name) {
+      view.node.classList.add("touch");
+      view.node.addEventListener("click", () => {
+        if (!url) return;
+        const back = el("div", "dialog cam-zoom", document.body);
+        const big = el("img", "", back);
+        big.alt = "";
+        big.src = url;
+        zoomed.push(big);
+        back.title = "Tocca per chiudere";
+        back.addEventListener("click", () => { back.remove(); zoomed.splice(zoomed.indexOf(big), 1); });
+      });
+    }
+    const destroy = view.destroy;
+    view.destroy = () => {
+      stopped = true;
+      clearTimeout(timer);
+      if (url) URL.revokeObjectURL(url);
+      for (const z of zoomed) z.parentNode && z.parentNode.remove();
+      destroy();
+    };
+  }
+
   function makeView(spec, ctx, parent) {
     const factory = WIDGETS[spec.type];
     if (!factory) return null;
@@ -1688,6 +1764,7 @@
       };
     },
 
+    camera(view) { cameraView(view); },
     ais_targets(view) { aisTargets(view); },
     slider(view) { potentiometer(view, "slider"); },
     knob(view) { potentiometer(view, "knob"); },

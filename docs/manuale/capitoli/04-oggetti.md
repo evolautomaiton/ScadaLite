@@ -217,6 +217,25 @@ sbaglio. I file scelti fuori dalla cartella del progetto possono essere copiati 
 Testo, immagine e multistato in esercizio non intercettano i clic: gli oggetti sottostanti restano
 utilizzabili.
 
+### Telecamera
+
+![Telecamera (qui l'immagine simulata), con titolo e ora dell'immagine](img/telecamera.png){.piccolo}
+
+Mostra le immagini di una telecamera IP: un'**istantanea JPEG** ricaricata a intervalli, oppure
+un **flusso MJPEG**. Nella pagina si sceglie solo la telecamera; indirizzo, utente, password e
+frequenza si impostano una volta per tutte in **Modifica › Telecamere…** (vedi
+[Telecamere](#telecamere)). Le immagini arrivano solo mentre l'oggetto è visibile.
+
+Se non arrivano immagini nuove, l'ultima resta velata con la scritta **Segnale assente** e il
+motivo (telecamera non raggiungibile, password sbagliata…). In esercizio un clic apre la
+telecamera ingrandita in una finestra. Nelle finestre pop-up la telecamera può essere un
+parametro, per esempio `{telecamera}`: una sola pop-up serve tutte le telecamere.
+
+{{proprieta:camera}}
+
+Nell'accesso remoto le immagini passano dal server di scada-lite (al massimo due al secondo): il
+browser non si collega mai alla telecamera e non ne conosce indirizzo e password.
+
 ### Trend
 
 ![Trend con due serie](img/trend.png){.largo}
