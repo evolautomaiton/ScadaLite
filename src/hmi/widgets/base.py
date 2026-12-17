@@ -36,6 +36,38 @@ ERROR_COLOR = "#e74c3c"
 WIDGET_TYPES: dict[str, type["HmiWidget"]] = {}
 
 
+def rgba(color: str, alpha: float | None = None) -> str:
+    """Colore per i fogli di stile Qt; `alpha` (0..1) sostituisce la trasparenza del colore."""
+    c = QColor(color)
+    if not c.isValid():
+        c = QColor("#3b4450")
+    if alpha is None and c.alpha() == 255:
+        return c.name()
+    a = c.alphaF() if alpha is None else alpha
+    return f"rgba({c.red()},{c.green()},{c.blue()},{max(0, min(255, round(a * 255)))})"
+
+
+def button_style(background: str | None, *, transparent: bool = False, font_size: Any = None) -> str:
+    """Foglio di stile dei pulsanti. `transparent`: solo area di click, senza fondo né bordo;
+    `background` (es. il colore «attivo») diventa una velatura, None = del tutto invisibile."""
+    font = f" font-size:{int(font_size)}pt;" if font_size else ""
+    if transparent:
+        fill = rgba(background, 0.35) if background else "transparent"
+        return (
+            f"QPushButton {{ background:{fill}; color:#ffffff; border:none; border-radius:4px; font-weight:bold;{font} }}"
+            "QPushButton:hover { border:1px solid rgba(255,255,255,70); }"
+            "QPushButton:pressed { background:rgba(255,255,255,60); }"
+            "QPushButton:disabled { background:transparent; color:rgba(255,255,255,90); }"
+        )
+    return (
+        f"QPushButton {{ background:{rgba(background or '#3b4450')}; color:#ffffff; border:1px solid #56606b;"
+        f" border-radius:4px; font-weight:bold;{font} }}"
+        "QPushButton:hover { border-color:#8a949e; }"
+        "QPushButton:pressed { background:#1b4f72; }"
+        "QPushButton:disabled { background:#2b3138; color:#6c757d; }"
+    )
+
+
 @dataclass(frozen=True)
 class PropDef:
     """Descrizione di una proprietà di `props`, usata dall'editor per costruire il modulo.
@@ -52,6 +84,19 @@ class PropDef:
     default: Any = None
     choices: tuple[str, ...] = ()
     help: str = ""
+
+
+TRANSPARENT_PROP = PropDef(
+    "transparent", "Trasparente (solo area di click)", "bool", False,
+    help="niente fondo né bordo, per cliccare su un'immagine o un disegno sotto; il testo si vede solo se scritto nell'etichetta",
+)
+
+
+def transparent_caption(widget: "HmiWidget", text: str) -> str:
+    """Testo del pulsante: trasparente, solo l'etichetta scritta (niente testo automatico)."""
+    return (widget.spec.label or "") if widget.prop("transparent", False) else text
+
+
 W = TypeVar("W", bound="type[HmiWidget]")
 
 

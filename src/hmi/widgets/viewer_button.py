@@ -14,7 +14,7 @@ from __future__ import annotations
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QPushButton, QSizePolicy, QVBoxLayout
 
-from .base import HmiWidget, PropDef, register_widget
+from .base import TRANSPARENT_PROP, HmiWidget, PropDef, button_style, register_widget, transparent_caption
 
 VIEWS = ("log", "storico")
 
@@ -31,6 +31,7 @@ class ViewerButtonWidget(HmiWidget):
         PropDef("view", "Apre", "choice", "log", VIEWS, help="log: file di log; storico: dati registrati su MariaDB"),
         PropDef("color", "Colore", "color", "#3b4450"),
         PropDef("font_size", "Dimensione testo [pt]", "int", None, help="vuoto = dimensione di sistema"),
+        TRANSPARENT_PROP,
     )
 
     viewer_requested = Signal(str, str)  # scheda, tag ("" = nessuno)
@@ -43,15 +44,9 @@ class ViewerButtonWidget(HmiWidget):
         layout.addWidget(self.button)
         self.button.clicked.connect(self._on_click)
         view = self.view
-        self.button.setText(self.spec.label or ("Storico" if view == "storico" else "Log"))
-        size = self.prop("font_size")
-        font = f" font-size:{int(size)}pt;" if size else ""
-        self.button.setStyleSheet(
-            f"QPushButton {{ background:{self.prop('color', '#3b4450')}; color:#ffffff; border:1px solid #56606b;"
-            f" border-radius:4px; font-weight:bold;{font} }}"
-            "QPushButton:hover { border-color:#8a949e; }"
-            "QPushButton:pressed { background:#1b4f72; }"
-        )
+        self.button.setText(transparent_caption(self, self.spec.label or ("Storico" if view == "storico" else "Log")))
+        transparent = bool(self.prop("transparent", False))
+        self.button.setStyleSheet(button_style(None if transparent else self.prop("color", "#3b4450"), transparent=transparent, font_size=self.prop("font_size")))
 
     @property
     def view(self) -> str:

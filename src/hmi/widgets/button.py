@@ -10,6 +10,7 @@ props:
   value:    valore scritto in modalità set (default true)
   confirm:  testo di conferma prima della scrittura (es. "Avviare il motore?")
   on_color: colore del pulsante quando il tag vale True (default #2e86de)
+  transparent: solo area di click, senza fondo né bordo (attivo = velatura di on_color)
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from PySide6.QtWidgets import QMessageBox, QPushButton, QSizePolicy, QVBoxLayout
 
 from scada_core.models import TagValue
 
-from .base import HmiWidget, PropDef, register_widget
+from .base import TRANSPARENT_PROP, HmiWidget, PropDef, button_style, register_widget, transparent_caption
 
 MODES = ("momentary", "toggle", "pulse", "set")
 
@@ -39,13 +40,14 @@ class ButtonWidget(HmiWidget):
         PropDef("value", "Valore (modalità set)", "literal", True, help="es. true, 0, 12.5"),
         PropDef("confirm", "Testo di conferma", "str", None, help="vuoto = nessuna conferma"),
         PropDef("on_color", "Colore attivo", "color", "#2e86de"),
+        TRANSPARENT_PROP,
     )
 
     def build(self) -> None:
         self.mode = str(self.prop("mode", "momentary")).lower()
         if self.mode not in MODES:
             self.mode = "momentary"
-        self.button = QPushButton(self.caption, self)
+        self.button = QPushButton(transparent_caption(self, self.caption), self)
         self.button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -82,10 +84,7 @@ class ButtonWidget(HmiWidget):
         self._apply_style(bool(value.value) and value.is_good)
 
     def _apply_style(self, active: bool) -> None:
-        background = self.prop("on_color", "#2e86de") if active else "#3b4450"
-        self.button.setStyleSheet(
-            f"QPushButton {{ background:{background}; color:#ffffff; border:1px solid #56606b;"
-            f" border-radius:4px; font-weight:bold; }}"
-            "QPushButton:pressed { background:#1b4f72; }"
-            "QPushButton:disabled { background:#2b3138; color:#6c757d; }"
-        )
+        transparent = bool(self.prop("transparent", False))
+        on_color = self.prop("on_color", "#2e86de")
+        background = on_color if active else (None if transparent else "#3b4450")
+        self.button.setStyleSheet(button_style(background, transparent=transparent, font_size=self.prop("font_size")))

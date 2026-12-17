@@ -637,6 +637,12 @@ Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico,
 | **Trend** | una o più serie (tag e colore), intervallo scelto dall'operatore (1 min … 24 h), cursore con ora e valori sotto il mouse, linee interrotte quando la qualità non è GOOD, tag booleani a gradino. |
 
 Testo, immagini e multistato in esercizio non intercettano i click: i comandi sottostanti restano utilizzabili.
+Tutti i pulsanti (comando, pagina, macro, ricetta, log / storico) hanno l'opzione *Trasparente
+(solo area di click)*: senza fondo né bordo, con il testo solo se scritto nell'etichetta e una
+velatura del colore attivo quando sono attivi, per rendere cliccabile una parte di un'immagine.
+Le forme con il *Tocco* ricevono il click solo dentro il disegno (anche se trasparenti), così un
+poligono invisibile fa da area di click di forma qualsiasi; il selettore dei colori ha il canale
+*Alpha* per i colori semitrasparenti.
 I file scelti fuori dalla cartella del progetto possono essere copiati in `config/images/`, così
 il progetto resta trasferibile; nel JSON i percorsi sono relativi alla cartella del progetto.
 

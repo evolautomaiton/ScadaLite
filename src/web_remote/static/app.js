@@ -58,7 +58,14 @@
   }
   function prop(spec, key, fallback) {
     const v = spec.props ? spec.props[key] : undefined;
-    return v === undefined || v === null || v === "" ? fallback : v;
+    return v === undefined || v === null || v === "" ? fallback : cssColor(v);
+  }
+  // i colori semitrasparenti del progetto sono nel formato Qt #AARRGGBB: il browser vuole rgba()
+  function cssColor(v) {
+    const m = typeof v === "string" && /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(v);
+    if (!m) return v;
+    const [a, r, g, b] = m.slice(1).map((h) => parseInt(h, 16));
+    return `rgba(${r},${g},${b},${+(a / 255).toFixed(3)})`;
   }
   function tagValue(name) { return name ? state.values[name] : undefined; }
   function isStale(name) { const v = tagValue(name); return !v || !v[1]; }
@@ -1505,6 +1512,18 @@
     return `rgb(${c[0]},${c[1]},${c[2]})`;
   }
 
+  // pulsante «trasparente»: solo area di click sopra un'immagine o un disegno, senza fondo né bordo;
+  // il testo è solo l'etichetta scritta, lo stato attivo una velatura del suo colore
+  function buttonText(s, b, text) {
+    const transparent = Boolean(prop(s, "transparent", false));
+    b.classList.toggle("transparent", transparent);
+    b.textContent = transparent ? s.label || "" : text;
+  }
+  function buttonBackground(s, b, active, rest) {
+    if (!prop(s, "transparent", false)) { b.style.background = b.disabled ? "" : active || rest; return; }
+    b.style.background = active && !b.disabled ? `color-mix(in srgb, ${active} 35%, transparent)` : "";
+  }
+
   const WIDGETS = {
     led(view) {
       const getCtx = canvasFor(view);
@@ -1536,7 +1555,7 @@
     button(view) {
       const s = view.spec, b = el("button", "w-button", view.node);
       b.type = "button";
-      b.textContent = caption(s) || "Pulsante";
+      buttonText(s, b, caption(s) || "Pulsante");
       if (prop(s, "font_size")) b.style.fontSize = prop(s, "font_size") + "pt";
       const mode = String(prop(s, "mode", "momentary")).toLowerCase();
       const meta = state.tags[s.tag];
@@ -1572,7 +1591,7 @@
         b.disabled = !writable();
         b.title = !canWrite() ? "Il tuo utente può solo visualizzare" : !meta ? "Tag inesistente" : !meta.writable ? "Tag in sola lettura" : "";
         const active = pressed || (good(s.tag) === true || good(s.tag) === 1);
-        b.style.background = b.disabled ? "" : active ? prop(s, "on_color", "#2e86de") : "#3b4450";
+        buttonBackground(s, b, active ? prop(s, "on_color", "#2e86de") : null, "#3b4450");
       };
     },
 
@@ -1581,7 +1600,7 @@
       b.type = "button";
       const macroId = prop(s, "macro", "");
       const macro = state.macros[macroId];
-      b.textContent = s.label || (macro ? macro.name : macroId) || "Macro";
+      buttonText(s, b, s.label || (macro ? macro.name : macroId) || "Macro");
       if (prop(s, "font_size")) b.style.fontSize = prop(s, "font_size") + "pt";
       if (s.tag) view.tags.push(s.tag);
       const key = macroId + (Object.keys(view.ctx.params).length ? "|" + Object.keys(view.ctx.params).sort().map((k) => `${k}=${view.ctx.params[k]}`).join("&") : "");
@@ -1595,7 +1614,7 @@
         b.title = !canWrite() ? "Il tuo utente può solo visualizzare" : !macro ? "Macro inesistente" : "";
         const running = state.runs.has(key);
         const on = s.tag && (good(s.tag) === true || good(s.tag) === 1);
-        b.style.background = b.disabled ? "" : running ? prop(s, "running_color", "#d68910") : on ? prop(s, "on_color", "#2e86de") : prop(s, "color", "#3b4450");
+        buttonBackground(s, b, running ? prop(s, "running_color", "#d68910") : on ? prop(s, "on_color", "#2e86de") : null, prop(s, "color", "#3b4450"));
       };
     },
 
@@ -1605,7 +1624,7 @@
       const recipeId = prop(s, "recipe", "");
       const recipe = state.recipes[recipeId];
       const saving = String(prop(s, "action", "load")).toLowerCase() === "save";
-      b.textContent = s.label || `${saving ? "Salva" : "Carica"} ${recipe ? recipe.name : recipeId || "ricetta"}`;
+      buttonText(s, b, s.label || `${saving ? "Salva" : "Carica"} ${recipe ? recipe.name : recipeId || "ricetta"}`);
       if (prop(s, "font_size")) b.style.fontSize = prop(s, "font_size") + "pt";
       b.addEventListener("click", () => {
         if (canWrite() && recipe) (saving ? saveRecipe : loadRecipe)(view, recipe);
@@ -1613,7 +1632,7 @@
       view.draw = () => {
         b.disabled = !canWrite() || !recipe;
         b.title = !canWrite() ? "Il tuo utente può solo visualizzare" : !recipe ? "Ricetta inesistente" : "";
-        b.style.background = b.disabled ? "" : prop(s, "color", "#3b4450");
+        buttonBackground(s, b, null, prop(s, "color", "#3b4450"));
       };
     },
 
@@ -1621,10 +1640,10 @@
       const s = view.spec, b = el("button", "w-button", view.node);
       b.type = "button";
       const tab = prop(s, "view", "log") === "storico" ? "storico" : "log";
-      b.textContent = s.label || (tab === "storico" ? "Storico" : "Log");
+      buttonText(s, b, s.label || (tab === "storico" ? "Storico" : "Log"));
       if (prop(s, "font_size")) b.style.fontSize = prop(s, "font_size") + "pt";
       b.addEventListener("click", () => openViewer(tab, s.tag || ""));
-      view.draw = () => { b.style.background = prop(s, "color", "#3b4450"); };
+      view.draw = () => buttonBackground(s, b, null, prop(s, "color", "#3b4450"));
     },
 
     page_button(view) {
@@ -1632,7 +1651,7 @@
       b.type = "button";
       const target = prop(s, "page", "");
       const page = state.pages[target];
-      b.textContent = s.label || (page ? page.title : target) || "Pagina";
+      buttonText(s, b, s.label || (page ? page.title : target) || "Pagina");
       if (prop(s, "font_size")) b.style.fontSize = prop(s, "font_size") + "pt";
       b.addEventListener("click", () => {
         if (!page) return;
@@ -1641,7 +1660,7 @@
       });
       view.draw = () => {
         b.disabled = !page;
-        b.style.background = b.disabled ? "" : target === state.page ? prop(s, "active_color", "#2e86de") : prop(s, "color", "#3b4450");
+        buttonBackground(s, b, target === state.page ? prop(s, "active_color", "#2e86de") : null, prop(s, "color", "#3b4450"));
       };
     },
 
@@ -2170,7 +2189,11 @@
     for (const entry of Object.values(anim)) if (entry && entry.tag) view.tags.push(entry.tag);
     const root = svg("svg", { width: s.width, height: s.height }, view.node);
     const touch = anim.touch || {};
-    if (touch.macro || touch.page) {
+    const touchable = Boolean(touch.macro || touch.page);
+    // come nell'HMI: si clicca solo dentro la forma (anche trasparente); fuori, e sulle forme senza
+    // tocco, il click va agli oggetti sotto
+    view.node.style.pointerEvents = "none";
+    if (touchable) {
       view.node.classList.add("touch");
       root.addEventListener("click", async () => {
         if (touch.page) {
@@ -2227,8 +2250,8 @@
         const level = colorLevel(ce.levels, animValue("color"));
         if (!level) { fill = fill ? STALE : null; line = line ? STALE : null; }
         else {
-          if (level.fill && s.type !== "line") fill = level.fill;
-          if (level.line) line = level.line;
+          if (level.fill && s.type !== "line") fill = cssColor(level.fill);
+          if (level.line) line = cssColor(level.line);
           blink = Boolean(level.blink);
         }
       }
@@ -2263,10 +2286,15 @@
           const cr = dir === "up" ? [rx, ry + rh * (1 - f), rw, rh * f] : dir === "down" ? [rx, ry, rw, rh * f]
             : dir === "right" ? [rx, ry, rw * f, rh] : [rx + rw * (1 - f), ry, rw * f, rh];
           svg("rect", { x: cr[0], y: cr[1], width: cr[2], height: cr[3] }, clip);
-          makePath(g, { fill: fe.color || "#3fa7ff", stroke: "none", "clip-path": `url(#${id})` });
+          makePath(g, { fill: cssColor(fe.color) || "#3fa7ff", stroke: "none", "clip-path": `url(#${id})` });
         }
       }
       makePath(g, { fill: "none", stroke, "stroke-width": width, "stroke-dasharray": dash || null, "stroke-linejoin": "round", "stroke-linecap": "round" });
+      if (touchable) {
+        const filled = s.type !== "line" && (s.type !== "polygon" || closed);
+        makePath(g, { class: "hit", fill: "none", stroke: "transparent", "stroke-width": Math.max(12, width + 6),
+          "stroke-linejoin": "round", "stroke-linecap": "round", "pointer-events": filled ? "all" : "stroke" });
+      }
       if (arrow !== "none" && line && points.length >= 2) {
         const size = Math.max(6, width * 3);
         const ends = [];

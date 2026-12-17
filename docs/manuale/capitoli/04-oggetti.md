@@ -41,6 +41,19 @@ Scrive su un tag scrivibile, di solito Bool. Il comportamento dipende dalla **Mo
 Con *Testo di conferma* compare una richiesta di conferma prima del comando. Il pulsante prende
 il *Colore attivo* quando il tag è TRUE.
 
+**Aree di click trasparenti.** Con *Trasparente (solo area di click)* il pulsante non ha né fondo
+né bordo: si mette sopra un'immagine o un disegno (la pompa di un'immagine di sfondo, una zona
+dell'impianto) e il clic sul disegno dà il comando. Il testo compare solo se è scritto
+nell'*Etichetta*; quando il pulsante è attivo la zona si vela leggermente del *Colore attivo*, e
+alla pressione si schiarisce. In modifica il riquadro tratteggiato lo mostra comunque. La stessa
+opzione c'è sui pulsanti pagina, macro, ricetta e log / storico.
+
+::: nota
+Un'area trasparente copre ciò che le sta sotto: se si sovrappone a un inserimento numerico o a un
+altro comando, il clic va all'oggetto più in alto. Si sistema con **Porta avanti / Porta
+indietro** (menu Modifica o tasto destro), oppure ritagliando l'area con un poligono.
+:::
+
 {{proprieta:button}}
 
 ### Inserimento numerico
@@ -274,6 +287,13 @@ Nella scheda **Animazioni** ogni animazione si attiva e si collega a un tag:
 
 Le animazioni agiscono solo in esercizio. Con un tag senza valore valido l'animazione resta ferma
 sul disegno; quella di colore diventa grigia. Senza *Tocco* le forme non intercettano i clic.
+
+**Trasparenza e zone cliccabili.** Riempimento e bordo vuoti rendono la forma invisibile in
+esercizio; il selettore dei colori ha anche il cursore *Alpha* per un colore semitrasparente
+(per esempio una zona velata di rosso al 30% sopra un'immagine), mentre *Opacità* agisce su tutta
+la forma. Con il *Tocco* il clic vale solo dentro la forma disegnata (per una linea, sul tratto),
+anche se è trasparente: fuori dalla forma va all'oggetto sotto. Un poligono invisibile con il
+tocco è quindi un'area di click della forma esatta di una parte dell'immagine di sfondo.
 
 {{proprieta:rect}}
 

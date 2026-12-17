@@ -174,17 +174,20 @@ class _ColorEdit(QWidget):
         text = self.line.text().strip() or (self._default or "")
         color = QColor(text)
         if text and color.isValid():
-            self.swatch.setText("")
-            self.swatch.setStyleSheet(f"background:{color.name()}; border:1px solid #56606b; border-radius:3px;")
+            self.swatch.setStyleSheet(
+                f"background:rgba({color.red()},{color.green()},{color.blue()},{color.alpha()}); border:1px solid #56606b; border-radius:3px;"
+            )
+            self.swatch.setText("" if color.alpha() == 255 else f"{round(color.alphaF() * 100)}%")
         else:
             self.swatch.setText("∅")  # nessun colore: trasparente
             self.swatch.setStyleSheet("border:1px solid #56606b; border-radius:3px;")
 
     def _pick(self) -> None:
         start = QColor(self.line.text().strip() or (self._default or "#ffffff"))
-        color = QColorDialog.getColor(start, self, "Colore")
+        color = QColorDialog.getColor(start, self, "Colore (Alpha = opacità: 0 trasparente, 255 pieno)", QColorDialog.ColorDialogOption.ShowAlphaChannel)
         if color.isValid():
-            self.line.setText(color.name())
+            # #RRGGBB se pieno, altrimenti #AARRGGBB (formato Qt; il browser lo converte)
+            self.line.setText(color.name() if color.alpha() == 255 else color.name(QColor.NameFormat.HexArgb))
 
     def text(self) -> str:
         return self.line.text().strip()

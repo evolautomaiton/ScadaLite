@@ -18,17 +18,18 @@ props comuni:
     width, height: {"tag", "min", "max", "from", "to", "anchor"}  dimensione in % di quella disegnata;
               anchor: left|center|right (width), top|middle|bottom (height)
     rotation: {"tag", "min", "max", "from", "to", "cx", "cy"}  gradi orari; centro in frazioni del riquadro
-    touch:    {"macro": "id"} oppure {"page": "id"}      click in esercizio
+    touch:    {"macro": "id"} oppure {"page": "id"}      click in esercizio, solo dentro la forma
+              (anche trasparente: fuori dalla forma il click va all'oggetto sotto)
 Un'animazione con il tag senza valore valido resta ferma sul disegno; quella di colore diventa grigia.
 """
 
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, ClassVar
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPainterPath, QPaintEvent, QPen, QPolygonF, QTransform
+from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPainterPath, QPainterPathStroker, QPaintEvent, QPen, QPolygonF, QRegion, QTransform
 
 from scada_core.models import TagValue
 
@@ -211,6 +212,7 @@ class ShapeWidget(HmiWidget):
         if self.edit_mode or not self.anim:
             self.shape_rect = QRectF(0, 0, self.width(), self.height())
             self.pivot = self.shape_rect.center()
+            self._update_hit_area()
 
     def commit_geometry(self) -> None:
         super().commit_geometry()
@@ -261,6 +263,7 @@ class ShapeWidget(HmiWidget):
         if geometry != self.geometry():
             self.setGeometry(geometry)
         self._update_blink()
+        self._update_hit_area()
 
     # ---- colori ----
     def colors(self) -> tuple[QColor | None, QColor | None, bool]:
@@ -360,6 +363,36 @@ class ShapeWidget(HmiWidget):
         """Dettagli propri della forma (es. frecce della linea)."""
 
     # ---- tocco ----
+    filled_hit: ClassVar[bool] = True     # False: si clicca solo sulla linea
+
+    def hit_path(self) -> QPainterPath:
+        """Zona cliccabile in coordinate del widget: l'interno della forma (anche senza
+        riempimento) più il bordo, con qualche pixel di margine per le dita."""
+        path = self.shape_path(self.inner_rect())
+        stroker = QPainterPathStroker()
+        stroker.setWidth(max(12, int(self.prop("line_width", 2) or 0) + 6))
+        stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+        hit = stroker.createStroke(path)
+        if self.filled_hit:
+            hit = hit.united(path)
+        if self.angle:
+            hit = QTransform().translate(self.pivot.x(), self.pivot.y()).rotate(self.angle).translate(-self.pivot.x(), -self.pivot.y()).map(hit)
+        return hit
+
+    def _update_hit_area(self) -> None:
+        """In esercizio, con un'azione al tocco, il widget riceve i click solo dentro la forma
+        (maschera): fuori passano agli oggetti sotto. In modifica si seleziona tutto il riquadro."""
+        if self.edit_mode or getattr(self, "touch_target", None) is None:
+            if not self.mask().isEmpty():
+                self.clearMask()
+            return
+        path = self.hit_path()
+        region = QRegion()
+        for polygon in path.toFillPolygons():
+            region = region.united(QRegion(polygon.toPolygon()))
+        self.setMask(region if not region.isEmpty() else QRegion(self.rect()))
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if self.edit_mode or self.touch_target is None:
             return super().mousePressEvent(event)
@@ -368,7 +401,7 @@ class ShapeWidget(HmiWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self.edit_mode or self.touch_target is None or event.button() != Qt.MouseButton.LeftButton:
             return super().mouseReleaseEvent(event)
-        if not self.rect().contains(event.position().toPoint()):
+        if not self.hit_path().contains(event.position()):
             return
         kind, target = self.touch_target
         if kind == "macro":
@@ -417,6 +450,10 @@ class PolygonShape(ShapeWidget):
         PropDef("closed", "Chiuso", "bool", True),
     )
 
+    @property
+    def filled_hit(self) -> bool:  # type: ignore[override]
+        return bool(self.prop("closed", True))
+
     def points(self, rect: QRectF) -> list[QPointF]:
         return [QPointF(rect.x() + x * rect.width(), rect.y() + y * rect.height()) for x, y in normalize_points(self.prop("points"))]
 
@@ -459,6 +496,8 @@ class LineShape(PolygonShape):
             for point in points[1:]:
                 path.lineTo(point)
         return path
+
+    filled_hit = False  # type: ignore[assignment]
 
     def colors(self) -> tuple[QColor | None, QColor | None, bool]:
         _fill, line, blink = super().colors()

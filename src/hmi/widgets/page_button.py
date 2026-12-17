@@ -15,7 +15,7 @@ from __future__ import annotations
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QPushButton, QSizePolicy, QVBoxLayout
 
-from .base import HmiWidget, PropDef, register_widget
+from .base import TRANSPARENT_PROP, HmiWidget, PropDef, button_style, register_widget, transparent_caption
 
 
 @register_widget
@@ -32,6 +32,7 @@ class PageButtonWidget(HmiWidget):
         PropDef("active_color", "Colore pagina attiva", "color", "#2e86de",
                 help="quando il pulsante si trova sulla sua stessa pagina di destinazione"),
         PropDef("font_size", "Dimensione testo [pt]", "int", None, help="vuoto = dimensione di sistema"),
+        TRANSPARENT_PROP,
     )
 
     navigate_requested = Signal(str)  # id della pagina
@@ -71,16 +72,9 @@ class PageButtonWidget(HmiWidget):
 
     def _refresh(self) -> None:
         text = self.spec.label or self.pages.get(self.target) or self.target or "Pagina"
-        self.button.setText(text)
+        self.button.setText(transparent_caption(self, text))
         self.button.setEnabled(not self.pages or self.target in self.pages)
         active = bool(self.target) and self.target == self.current_page
-        background = self.prop("active_color", "#2e86de") if active else self.prop("color", "#3b4450")
-        size = self.prop("font_size")
-        font = f" font-size:{int(size)}pt;" if size else ""
-        self.button.setStyleSheet(
-            f"QPushButton {{ background:{background}; color:#ffffff; border:1px solid #56606b;"
-            f" border-radius:4px; font-weight:bold;{font} }}"
-            "QPushButton:hover { border-color:#8a949e; }"
-            "QPushButton:pressed { background:#1b4f72; }"
-            "QPushButton:disabled { background:#2b3138; color:#6c757d; }"
-        )
+        transparent = bool(self.prop("transparent", False))
+        background = self.prop("active_color", "#2e86de") if active else (None if transparent else self.prop("color", "#3b4450"))
+        self.button.setStyleSheet(button_style(background, transparent=transparent, font_size=self.prop("font_size")))

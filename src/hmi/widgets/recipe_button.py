@@ -14,7 +14,7 @@ from __future__ import annotations
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QPushButton, QSizePolicy, QVBoxLayout
 
-from .base import HmiWidget, PropDef, register_widget
+from .base import TRANSPARENT_PROP, HmiWidget, PropDef, button_style, register_widget, transparent_caption
 
 ACTIONS = ("save", "load")
 
@@ -34,6 +34,7 @@ class RecipeButtonWidget(HmiWidget):
                 help="save: salva con nome i valori attuali; load: sceglie un file e scrive i valori nei tag"),
         PropDef("color", "Colore", "color", "#3b4450"),
         PropDef("font_size", "Dimensione testo [pt]", "int", None, help="vuoto = dimensione di sistema"),
+        TRANSPARENT_PROP,
     )
 
     recipe_requested = Signal(str, str)   # azione (save | load), id ricetta
@@ -46,15 +47,8 @@ class RecipeButtonWidget(HmiWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.button)
         self.button.clicked.connect(self._on_click)
-        size = self.prop("font_size")
-        font = f" font-size:{int(size)}pt;" if size else ""
-        self.button.setStyleSheet(
-            f"QPushButton {{ background:{self.prop('color', '#3b4450')}; color:#ffffff; border:1px solid #56606b;"
-            f" border-radius:4px; font-weight:bold;{font} }}"
-            "QPushButton:hover { border-color:#8a949e; }"
-            "QPushButton:pressed { background:#1b4f72; }"
-            "QPushButton:disabled { background:#2b3138; color:#6c757d; }"
-        )
+        transparent = bool(self.prop("transparent", False))
+        self.button.setStyleSheet(button_style(None if transparent else self.prop("color", "#3b4450"), transparent=transparent, font_size=self.prop("font_size")))
         self._refresh()
 
     @property
@@ -83,7 +77,7 @@ class RecipeButtonWidget(HmiWidget):
     def _refresh(self) -> None:
         name = self.recipes.get(self.recipe_id, self.recipe_id) or "ricetta"
         verb = "Salva" if self.action == "save" else "Carica"
-        self.button.setText(self.spec.label or f"{verb} {name}")
+        self.button.setText(transparent_caption(self, self.spec.label or f"{verb} {name}"))
         self.button.setEnabled(bool(self.recipe_id) and (not self.recipes or self.recipe_id in self.recipes))
 
     def _on_click(self) -> None:
