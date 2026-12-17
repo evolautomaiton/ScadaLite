@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from loguru import logger
-from PySide6.QtCore import QPoint, QRectF, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QAction,
     QResizeEvent,
@@ -58,6 +58,7 @@ from scada_core.tag_config import TagConfiguration
 from .alarms import AlarmManager, AlarmPanel
 
 from .editor import WIDGET_MIME, PageDialog, PropertiesDialog, WidgetPalette, new_widget_spec
+from .line_draw import LineDrawLayer
 from .graphics import load_image, resolve_path
 from .log_viewer import LogSettingsDialog, LogViewerDialog
 from .recipe_ui import LoadRecipeDialog, RecipeEditorDialog, SaveRecipeDialog
@@ -115,6 +116,7 @@ class PageCanvas(QWidget):
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.widgets: list[HmiWidget] = []
+        self.drawing: LineDrawLayer | None = None          # linea in corso di disegno
         for spec in page.widgets:
             self._attach(self._create(spec))
 
@@ -222,6 +224,39 @@ class PageCanvas(QWidget):
         widget.show()
         self.select(widget)
         self.changed.emit()
+        return widget
+
+    def insert_widget(self, type_name: str, pos: QPoint | None = None) -> HmiWidget | None:
+        """Inserimento dall'interfaccia: le linee si disegnano dal punto iniziale al finale
+        (`pos`, se c'è, è il punto iniziale); gli altri oggetti compaiono subito."""
+        if getattr(WIDGET_TYPES[type_name], "draw_by_points", False):
+            self.start_drawing(type_name, pos)
+            return None
+        return self.add_widget(type_name, pos)
+
+    def start_drawing(self, type_name: str, start: QPoint | None = None) -> LineDrawLayer:
+        self.cancel_drawing()
+        self.select(None)
+        layer = LineDrawLayer(self, self.project.canvas.grid, start)
+        layer.finished.connect(lambda a, b, t=type_name: self.add_drawn_widget(t, [a, b]))
+        layer.cancelled.connect(self._drawing_done)
+        self.drawing = layer
+        return layer
+
+    def cancel_drawing(self) -> None:
+        if self.drawing is not None:
+            self.drawing.cancel()
+        self.drawing = None
+
+    def _drawing_done(self) -> None:
+        self.drawing = None
+        self.setFocus()
+
+    def add_drawn_widget(self, type_name: str, points: list[QPointF]) -> HmiWidget:
+        """Nuovo oggetto (linea) che passa esattamente per i punti disegnati sulla pagina."""
+        self._drawing_done()
+        widget = self.add_widget(type_name, QPoint(int(points[0].x()), int(points[0].y())))
+        widget.set_vertices(points)  # type: ignore[attr-defined]
         return widget
 
     def remove_widget(self, widget: HmiWidget) -> None:
@@ -415,7 +450,7 @@ class PageCanvas(QWidget):
         menu = QMenu(self)
         add_menu = menu.addMenu("Aggiungi qui")
         for type_name, cls in sorted(WIDGET_TYPES.items(), key=lambda kv: kv[1].display_name or kv[0]):
-            add_menu.addAction(cls.display_name or type_name, lambda t=type_name, p=event.pos(): self.add_widget(t, p))
+            add_menu.addAction(cls.display_name or type_name, lambda t=type_name, p=event.pos(): self.insert_widget(t, p))
         menu.addSeparator()
         menu.addAction("Proprietà pagina…", self.edit_page)
         menu.addAction("Nuova pagina…", self.new_page_requested.emit)
@@ -454,13 +489,14 @@ class PageCanvas(QWidget):
         if not self.edit_mode or type_name not in WIDGET_TYPES:
             event.ignore()
             return
-        self.add_widget(type_name, event.position().toPoint())
+        self.insert_widget(type_name, event.position().toPoint())
         event.acceptProposedAction()
 
     # ---- stato ------------------------------------------------------------------
     def set_edit_mode(self, enabled: bool) -> None:
         self.edit_mode = enabled
         if not enabled:
+            self.cancel_drawing()
             self.select(None)
         for widget in self.widgets:
             widget.set_edit_mode(enabled, self.project.canvas.grid)
@@ -1212,9 +1248,9 @@ class MainWindow(QMainWindow):
         canvas = self.current_canvas
         if canvas is None or not self.edit_mode:
             return None
-        widget = canvas.add_widget(type_name)
+        widget = canvas.insert_widget(type_name)
         host = self.tabs.currentWidget()
-        if isinstance(host, PageHost):
+        if widget is not None and isinstance(host, PageHost):
             host.scroll.ensureWidgetVisible(widget)
         return widget
 

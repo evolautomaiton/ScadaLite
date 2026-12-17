@@ -652,6 +652,9 @@ del bordo, tratto (continuo, tratteggiato, punteggiato), opacità; la linea anch
 vertici di poligono e linea si modificano nelle proprietà trascinandoli (doppio click aggiunge,
 tasto destro toglie), oppure si parte da una forma pronta (triangolo, rombo, esagono, stella,
 freccia, valvola…); seguono il riquadro, quindi ridimensionando l'oggetto la forma si adatta.
+La *Linea* si disegna sulla pagina dal punto iniziale al finale (trascinando o con due clic;
+Maiusc = 0/45/90°, Ctrl = senza griglia, Esc annulla); selezionando una linea o un poligono i
+vertici si trascinano direttamente sulla pagina e il riquadro si adatta.
 Nella scheda *Animazioni* ogni animazione si attiva e si lega a un tag:
 
 | Animazione | Effetto |

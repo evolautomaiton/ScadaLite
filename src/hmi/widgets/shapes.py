@@ -129,6 +129,23 @@ def normalize_points(raw: Any) -> list[list[float]]:
     return points
 
 
+MIN_BOX = 20   # lato minimo del riquadro di un oggetto (come in modifica)
+
+
+def fit_axis(values: list[float], pad: float, min_size: int = MIN_BOX) -> tuple[int, int, list[float]]:
+    """Riquadro intero (inizio, lato) su un asse che contiene `values` a `pad` pixel dal bordo,
+    e le posizioni come frazioni 0..1 dell'area interna (un segmento più corto del minimo resta
+    centrato: una linea verticale ha x = 0.5)."""
+    lo, hi = min(values), max(values)
+    span = hi - lo
+    size = max(min_size, math.ceil(span + 2 * pad), math.ceil(2 * pad) + 2)
+    start = math.floor(lo - (size - span) / 2)
+    if start + size - pad < hi:
+        size += 1
+    inner = size - 2 * pad
+    return start, size, [round((v - start - pad) / inner, 4) for v in values]
+
+
 def animation_tags(anim: Any) -> list[str]:
     names: list[str] = []
     for key in ANIMATIONS:
@@ -457,6 +474,29 @@ class PolygonShape(ShapeWidget):
     def points(self, rect: QRectF) -> list[QPointF]:
         return [QPointF(rect.x() + x * rect.width(), rect.y() + y * rect.height()) for x, y in normalize_points(self.prop("points"))]
 
+    # ---- vertici sul foglio, in modifica ----
+    def edit_vertices(self) -> list[QPointF]:
+        """Vertici in coordinate del widget: le maniglie che si trascinano sulla pagina."""
+        return self.points(self.inner_rect())
+
+    def page_vertices(self) -> list[QPointF]:
+        offset = QPointF(self.x(), self.y())
+        return [p + offset for p in self.edit_vertices()]
+
+    def set_vertices(self, points: list[QPointF]) -> None:
+        """Riposiziona e ridimensiona l'oggetto perché i vertici cadano nei punti dati
+        (coordinate della pagina): il riquadro segue i punti, non il contrario."""
+        if len(points) < 2:
+            return
+        pad = self.inner_rect().left() - self.shape_rect.left()
+        x, width, fx = fit_axis([p.x() for p in points], pad)
+        y, height, fy = fit_axis([p.y() for p in points], pad)
+        self.spec.props["points"] = [[a, b] for a, b in zip(fx, fy)]
+        self.setGeometry(x, y, width, height)
+        self.shape_rect = QRectF(0, 0, width, height)
+        self.commit_geometry()
+        self.update()
+
     def shape_path(self, rect: QRectF) -> QPainterPath:
         points = self.points(rect)
         path = QPainterPath()
@@ -480,6 +520,7 @@ class PolygonShape(ShapeWidget):
 class LineShape(PolygonShape):
     type_name = "line"
     display_name = "Linea"
+    draw_by_points = True    # si inserisce disegnandola: punto iniziale e finale sul foglio
     default_size = (160, 40)
     default_props = {"line": "#c8ced4", "line_width": 4, "points": [[0, 0.5], [1, 0.5]]}
     props_schema = ShapeWidget.schema(

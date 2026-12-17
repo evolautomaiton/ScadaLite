@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, TypeVar
 
-from PySide6.QtCore import QLocale, QPoint, QRect, Qt, Signal
+from PySide6.QtCore import QLocale, QPoint, QPointF, QRect, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QContextMenuEvent, QMouseEvent, QPainter, QPaintEvent, QPen, QResizeEvent
 from PySide6.QtWidgets import QLabel, QWidget
 
@@ -391,6 +391,8 @@ class _EditOverlay(QWidget):
         self._press: QPoint | None = None
         self._start = QRect()
         self._resizing = False
+        self._vertex: int | None = None          # maniglia di un vertice (linee, poligoni) trascinata
+        self._vertex_start: list = []
         self.setCursor(Qt.CursorShape.SizeAllCursor)
         self.setMouseTracking(True)
 
@@ -400,11 +402,28 @@ class _EditOverlay(QWidget):
     def _in_handle(self, pos: QPoint) -> bool:
         return pos.x() >= self.width() - self.HANDLE and pos.y() >= self.height() - self.HANDLE
 
+    VERTEX_RADIUS = 5
+
+    def _vertices(self) -> list:
+        """Vertici dell'oggetto selezionato che si trascinano sulla pagina (linee e poligoni)."""
+        getter = getattr(self.owner, "edit_vertices", None)
+        return getter() if getter is not None and self.owner.is_selected else []
+
+    def _vertex_at(self, pos: QPoint) -> int | None:
+        best, index = float(self.VERTEX_RADIUS + 3) ** 2, None
+        for i, v in enumerate(self._vertices()):
+            d = (v.x() - pos.x()) ** 2 + (v.y() - pos.y()) ** 2
+            if d <= best:
+                best, index = d, i
+        return index
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self._press = event.globalPosition().toPoint()
             self._start = self.owner.geometry()
-            self._resizing = self._in_handle(event.position().toPoint())
+            self._vertex = self._vertex_at(event.position().toPoint())
+            self._vertex_start = self.owner.page_vertices() if self._vertex is not None else []  # type: ignore[attr-defined]
+            self._resizing = self._vertex is None and self._in_handle(event.position().toPoint())
             # niente raise_(): l'ordine a schermo resta quello del progetto (cambia solo dal menu)
         if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
             self.owner.selected.emit(self.owner)
@@ -422,11 +441,26 @@ class _EditOverlay(QWidget):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._press is None:
+            pos = event.position().toPoint()
             self.setCursor(
-                Qt.CursorShape.SizeFDiagCursor if self._in_handle(event.position().toPoint()) else Qt.CursorShape.SizeAllCursor
+                Qt.CursorShape.CrossCursor if self._vertex_at(pos) is not None
+                else Qt.CursorShape.SizeFDiagCursor if self._in_handle(pos) else Qt.CursorShape.SizeAllCursor
             )
             return
         delta = event.globalPosition().toPoint() - self._press
+        if self._vertex is not None:
+            # il vertice segue il mouse agganciandosi alla griglia (Ctrl: senza griglia); il riquadro si adatta
+            point = self._vertex_start[self._vertex] + QPointF(delta)
+            if not event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                point = QPointF(self._snap(round(point.x())), self._snap(round(point.y())))
+            parent = self.owner.parentWidget()
+            if parent is not None:
+                point = QPointF(min(max(0.0, point.x()), parent.width()), min(max(0.0, point.y()), parent.height()))
+            points = list(self._vertex_start)
+            points[self._vertex] = point
+            self.owner.set_vertices(points)  # type: ignore[attr-defined]
+            event.accept()
+            return
         parent = self.owner.parentWidget()
         max_w = parent.width() if parent else 10_000
         max_h = parent.height() if parent else 10_000
@@ -441,9 +475,10 @@ class _EditOverlay(QWidget):
         event.accept()
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        if self._press is not None and self.owner.geometry() != self._start:
+        if self._press is not None and self._vertex is None and self.owner.geometry() != self._start:
             self.owner.commit_geometry()
         self._press = None
+        self._vertex = None
         event.accept()
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -459,6 +494,15 @@ class _EditOverlay(QWidget):
             painter.setPen(QPen(accent, 1, Qt.PenStyle.DashLine))
             painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
         painter.fillRect(self.width() - self.HANDLE, self.height() - self.HANDLE, self.HANDLE, self.HANDLE, accent)
+        vertices = self._vertices()
+        if vertices:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(QColor("#1b2026"), 1.5))
+            painter.setBrush(QColor("#ffffff"))
+            for v in vertices:
+                painter.drawEllipse(v, self.VERTEX_RADIUS, self.VERTEX_RADIUS)
+            painter.restore()
         painter.setPen(QColor("#ffffff"))
         painter.drawText(self.rect().adjusted(3, 2, 0, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, self.owner.spec.id)
         spec = self.owner.spec

@@ -269,10 +269,19 @@ disponibile» e continua in tempo reale.
 
 *Rettangolo*, *Ellisse / cerchio*, *Poligono* e *Linea* servono a disegnare sinottici dinamici.
 Hanno riempimento, colore e spessore del bordo, tratto (continuo, tratteggiato, punteggiato) e
-opacità; la linea anche le frecce. I vertici di poligono e linea si modificano trascinandoli
-(doppio clic aggiunge un vertice, tasto destro lo toglie), oppure si parte da una forma pronta
-(triangolo, rombo, esagono, stella, freccia, valvola…). Ridimensionando l'oggetto la forma si
-adatta.
+opacità; la linea anche le frecce. Ridimensionando l'oggetto la forma si adatta.
+
+**La linea si disegna**: scelta dalla palette (o da *Aggiungi qui*) il puntatore diventa una
+croce; si fa clic sul punto iniziale e si trascina fino al finale, oppure si fanno due clic.
+Durante il disegno si vedono lunghezza e angolo; i punti si agganciano alla griglia (con **Ctrl**
+no), con **Maiusc** la linea resta orizzontale, verticale o a 45°, **Esc** o il tasto destro
+annullano. Trascinando la linea dalla palette, il punto in cui la si lascia è quello iniziale.
+
+**Vertici sulla pagina.** Selezionando una linea o un poligono compaiono i suoi vertici (cerchi
+bianchi): si trascinano direttamente sulla pagina e il riquadro dell'oggetto si adatta da solo.
+Nelle proprietà i vertici si modificano anche nell'editor della forma (doppio clic aggiunge un
+vertice, tasto destro lo toglie), dove ci sono le forme pronte (triangolo, rombo, esagono, stella,
+freccia, valvola…).
 
 Nella scheda **Animazioni** ogni animazione si attiva e si collega a un tag:
 
