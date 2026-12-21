@@ -233,6 +233,7 @@ essere collegato a una rete di bordo in funzione senza disturbarla.
 |---|---|---|
 | Tutti i tag di una connessione BAD, *Prova connessione* fallisce | PLC spento, cavo, indirizzo IP o sottorete sbagliati, firewall | `ping` verso il PLC; controllare IP e maschera del PC |
 | OPC UA: connessione rifiutata | server OPC UA non attivo, politica di sicurezza diversa, certificato non accettato | impostazioni OPC UA della CPU; *Sicurezza* della connessione |
+| Trend vuoto o piatto, storico con orari sbagliati | orologio del PLC sfasato con *Ora dei campioni* `plc` | *Ora dei campioni* `pc` oppure orologio del PLC sincronizzato (NTP); il log del daemon indica lo sfasamento |
 | Un solo tag BAD, gli altri buoni | indirizzo inesistente o tipo sbagliato | il suggerimento sull'oggetto indica il motivo; correggere l'indirizzo |
 | Scrittura rifiutata | tag non *Scrivibile*, o protezione nel PLC | colonna *Scrivibile*; permessi di scrittura nel PLC |
 | Modbus: nessuna risposta | velocità, parità, Unit ID, A/B invertiti, terminazione | confrontare i parametri; scambiare A e B |

@@ -152,7 +152,8 @@ class TrendWidget(HmiWidget):
     # ---- dati ------------------------------------------------------------------
     def _append(self, name: str, value: TagValue) -> None:
         points = self.data.setdefault(name, [])
-        t = value.timestamp.timestamp()
+        # un campione «nel futuro» (orologio della sorgente avanti) si disegna adesso, non fuori dal grafico
+        t = min(value.timestamp.timestamp(), time.time())
         number = to_number(value.value) if value.is_good else None
         if points and t <= points[-1][0]:
             return  # già presente (es. valore in cache ripetuto all'iscrizione)
@@ -349,6 +350,11 @@ class _TrendPlot(QWidget):
             painter.setPen(label_color)
             painter.drawText(area, Qt.AlignmentFlag.AlignCenter, "Nessuna serie: aggiungi i tag dalle proprietà")
             return
+
+        if not any(visible.values()):
+            painter.setPen(label_color)
+            text = "storico in caricamento…" if owner.history_status == "storico…" else "Nessun dato nell'intervallo: in attesa dei valori"
+            painter.drawText(area, Qt.AlignmentFlag.AlignCenter, text)
 
         # serie
         painter.save()

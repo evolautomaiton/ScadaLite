@@ -195,6 +195,13 @@ def oggetti(out: Path) -> list[str]:
           color="#1abc9c", background="#141a1f", border_color="#39424c", align="center")
     done(s, "testo.png")
 
+    s = _Scene(560, 110)
+    s.add("clock", 20, 15, 250, 36, None, text="{date} {time}", font_size=18, bold=True)
+    s.add("clock", 20, 60, 250, 36, None, text="{weekday} {day} {month_name} {year}", color="#8a949e", font_size=14)
+    s.add("clock", 300, 15, 240, 80, None, text="{hm}", font_size=40, bold=True, color="#1abc9c", align="center",
+          background="#141a1f", border_color="#39424c")
+    done(s, "data_ora.png")
+
     s = _Scene(300, 330)
     s.add("image", 20, 10, 260, 310, None, file=str(FIXTURES / "images" / "serbatoio.svg"))
     s.add("text", 140, 130, 120, 30, "Tank_Level", text="{value} {unit}", font_size=16, bold=True, color="#1abc9c",

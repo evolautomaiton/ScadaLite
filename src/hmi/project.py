@@ -284,6 +284,15 @@ class CanvasSpec:
     scale: str = "fit"                       # adattamento allo schermo predefinito delle pagine
 
 
+def param_source(widget: "WidgetSpec") -> dict[str, Any]:
+    """Dati dell'oggetto in cui cercare i parametri delle pop-up: il formato di «Data e ora» ha
+    segnaposto propri ({date}, {time}…) che non sono parametri."""
+    data = widget.to_dict()
+    if widget.type == "clock" and isinstance(data.get("props"), dict):
+        data["props"] = {k: v for k, v in data["props"].items() if k != "text"}
+    return data
+
+
 @dataclass
 class HmiProject:
     name: str
@@ -480,7 +489,7 @@ class HmiProject:
 
     def page_params(self, page: PageSpec) -> list[str]:
         """Parametri usati dalla pagina: segnaposto nel titolo, negli oggetti e nelle sue macro."""
-        sources: list[Any] = [page.title, [w.to_dict() for w in page.widgets]]
+        sources: list[Any] = [page.title, [param_source(w) for w in page.widgets]]
         sources += [m.to_dict() for m in self.page_macros(page)]
         return param_names(sources)
 
@@ -549,7 +558,7 @@ class HmiProject:
             for key, macro_id in (("apertura", page.on_open), ("chiusura", page.on_close)):
                 if macro_id and macro_id not in macro_ids:
                     problems.append(f"pagina {page.id}: macro di {key} {macro_id!r} inesistente")
-            used = param_names([w.to_dict() for w in page.widgets])
+            used = param_names([param_source(w) for w in page.widgets])
             if used and not page.popup:
                 problems.append(f"pagina {page.id}: usa i parametri {', '.join('{' + n + '}' for n in used)} ma non è una finestra pop-up")
         for macro in self.macros:

@@ -206,6 +206,18 @@
           }
         },
         {
+          "id": "clock_motore",
+          "type": "clock",
+          "x": 700,
+          "y": 500,
+          "width": 220,
+          "height": 40,
+          "props": {
+            "text": "{weekday} {date} {time}",
+            "align": "right"
+          }
+        },
+        {
           "id": "slider_setpoint",
           "type": "slider",
           "tag": "Speed_Setpoint",

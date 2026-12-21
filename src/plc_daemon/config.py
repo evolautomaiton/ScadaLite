@@ -13,6 +13,7 @@ from .backoff import ExponentialBackoff
 
 SECURITY_POLICIES = ("None", "Basic256Sha256", "Aes128Sha256RsaOaep", "Aes256Sha256RsaPss")
 SECURITY_MODES = ("None", "Sign", "SignAndEncrypt")
+TIMESTAMP_MODES = ("pc", "plc")
 
 
 @dataclass
@@ -42,6 +43,9 @@ class OpcUaConfig:
     sampling_interval_ms: float = 250.0
     security: SecurityConfig = field(default_factory=SecurityConfig)
     reconnect: dict[str, float] = field(default_factory=dict)
+    # ora dei campioni: "pc" = ora di ricezione su questo PC (predefinita: trend e storico non
+    # dipendono dall'orologio del PLC); "plc" = SourceTimestamp del PLC, solo con orologio sincronizzato
+    timestamps: str = "pc"
 
     def make_backoff(self) -> ExponentialBackoff:
         return ExponentialBackoff(
@@ -84,6 +88,9 @@ class OpcUaConfig:
             raise ConfigError("opcua.security: con una policy di sicurezza servono certificate e private_key")
 
         reconnect = data.get("reconnect") or {}
+        timestamps = str(data.get("timestamps") or "pc").strip().lower()
+        if timestamps not in TIMESTAMP_MODES:
+            raise ConfigError(f"opcua.timestamps {timestamps!r} non valido; ammessi {TIMESTAMP_MODES}")
         result = cls(
             endpoint=str(endpoint),
             username=data.get("username") or None,
@@ -96,6 +103,7 @@ class OpcUaConfig:
             sampling_interval_ms=float(data.get("sampling_interval_ms", 250)),
             security=security,
             reconnect={k: float(v) for k, v in reconnect.items()},
+            timestamps=timestamps,
         )
         try:
             result.make_backoff()

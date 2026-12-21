@@ -221,7 +221,10 @@ d'ambiente: `PLC_ENDPOINT`, `PLC2_ENDPOINT`, `PLC_USER`, `PLC_PASSWORD`, `DB_HOS
 
 Una voce per PLC (o driver), con `name`, `driver` (`opcua`, `rockwell`, `omron`, `modbus_tcp`, `modbus_rtu`, `can`, `canopen`, `nmea0183`, `nmea2000`, `mock`), `description` e le
 impostazioni del driver: per OPC UA `endpoint`, `poll_ms` (intervallo di aggiornamento della
-connessione), `username`, `password`, `timeout_s`, `security_policy`. Ciò che non è indicato
+connessione), `username`, `password`, `timeout_s`, `security_policy`, `timestamps` (`pc`,
+predefinito: i campioni portano l'ora di ricezione sul PC; `plc`: l'ora del PLC, solo con orologio
+sincronizzato via NTP, altrimenti trend e storico risultano spostati; lo sfasamento dell'orologio
+del PLC oltre un minuto è segnalato nel log del daemon). Ciò che non è indicato
 viene dalla sezione `opcua` di `plant.yaml` (certificati, riconnessione...). Ogni connessione ha
 la propria sessione e riconnessione: un PLC spento non ferma gli altri. Se il file non esiste vale
 la configurazione storica (una connessione `plc` con la sezione `opcua`).
@@ -626,6 +629,7 @@ Oggetti disponibili oltre a pulsante, LED, visualizzatore, inserimento numerico,
 | Oggetto | Uso |
 |---|---|
 | **Testo** | testo su più righe con carattere, dimensione, grassetto/corsivo/sottolineato, colori, sfondo, bordo, allineamento. Se collegato a un tag, `{value}` e `{unit}` mostrano il valore (es. `Livello {value} {unit}`). |
+| **Data e ora** | data e ora del PC dell'impianto, aggiornate ogni secondo, con lo stile del Testo. Formato a segnaposto: `{date}` `{time}` `{hm}` `{weekday}` `{day}` `{month}` `{month_name}` `{year}` `{hour}` `{minute}` `{second}` `{week}` (es. `{weekday} {date} {time}`). Nell'accesso remoto mostra l'ora del server, non quella del dispositivo. |
 | **Immagine** | SVG, PNG, JPG… con adattamento e opacità. Portata sullo sfondo fa da sinottico; sopra un'immagine si possono mettere testi e comandi. Tasto destro › *Usa come sfondo della pagina* la trasforma nello sfondo della pagina. |
 | **Pulsante pagina** | apre la pagina scelta (elenco delle pagine del progetto). Testo vuoto = titolo della pagina; sulla sua stessa pagina di destinazione prende il "colore pagina attiva", così una barra di navigazione copiata su ogni pagina indica dove ci si trova. |
 | **Gauge** | strumento analogico a lancetta, ad arco di riempimento o entrambi. Si impostano minimo e massimo, intervallo delle tacche di misura (numerate) e di divisione, decimali della scala, ampiezza dell'arco (270° classico, 240° tachimetro, 180° semicerchio, 90° quadrante) e rotazione, fasce colorate (`2400-2700 #f1c40f; 2700-3000 #e74c3c`), colori. *Indicatori aggiuntivi*: setpoint, limiti consigliati… da un tag o con valore fisso, ognuno con etichetta (in legenda col suo valore), colore e forma (triangolo sulla scala, lancetta sottile, tacca lunga, pallino). Fuori scala la lancetta si ferma all'estremo. |

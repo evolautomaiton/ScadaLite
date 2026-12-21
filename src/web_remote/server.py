@@ -579,6 +579,9 @@ class RemoteServer:
                         pass
                 await conn.ws.close(code=4401, message=(conn.closing or "chiuso").encode()[:120])
                 return
+            if msg.get("type") in ("init", "values"):
+                # ora del server: il browser disegna i trend rispetto a questa, non al proprio orologio
+                msg = {**msg, "now": round(time.time(), 3)}
             await conn.ws.send_str(json.dumps(msg, ensure_ascii=False, default=str))
 
     async def _watch(self, conn: ClientConn) -> None:

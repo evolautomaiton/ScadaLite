@@ -7,12 +7,17 @@ Caratteristiche:
 - un tag che non risponde (node_id errato, nodo inesistente, errore di lettura) produce qualità
   BAD e un log, ma non ferma il daemon;
 - scrittura consentita solo sui tag `writable=true`, con il VariantType esatto richiesto dal PLC
-  e senza timestamp (l'S7-1500 rifiuta le scritture che li contengono).
+  e senza timestamp (l'S7-1500 rifiuta le scritture che li contengono);
+- ora dei campioni (`timestamps`): di norma quella di ricezione sul PC, così trend e storico non
+  dipendono dall'orologio del PLC; lo sfasamento dell'orologio del PLC viene comunque misurato
+  sulle variazioni e segnalato nel log se supera CLOCK_SKEW_WARN_S.
 """
 
 from __future__ import annotations
 
 import asyncio
+import time
+from datetime import timezone
 from typing import Any
 
 from asyncua import Client, ua
@@ -28,6 +33,9 @@ from scada_core.models import Quality, TagValue, utc_now
 from scada_core.registry import TagRegistry
 
 from .config import OpcUaConfig
+
+CLOCK_SKEW_WARN_S = 60.0       # sfasamento dell'orologio del PLC oltre il quale si avvisa
+CLOCK_SKEW_REPEAT_S = 600.0    # al massimo un avviso ogni 10 minuti
 
 _POLICIES = {
     "Basic256Sha256": security_policies.SecurityPolicyBasic256Sha256,
@@ -63,6 +71,17 @@ async def create_client(cfg: OpcUaConfig) -> Client:
     return client
 
 
+def format_skew(seconds: float) -> str:
+    s = abs(int(round(seconds)))
+    if s >= 86400:
+        return f"{s // 86400} g {s % 86400 // 3600} h"
+    if s >= 3600:
+        return f"{s // 3600} h {s % 3600 // 60} min"
+    if s >= 60:
+        return f"{s // 60} min {s % 60} s"
+    return f"{s} s"
+
+
 def validate_node_id(address: str) -> str:
     """Messaggio d'errore se `address` non è un NodeId OPC UA valido ("" se va bene)."""
     try:
@@ -76,7 +95,8 @@ def _describe(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
 
 
-def data_value_to_tag_value(name: str, dv: ua.DataValue) -> TagValue:
+def data_value_to_tag_value(name: str, dv: ua.DataValue, source_time: bool = False) -> TagValue:
+    """`source_time`: usa l'ora del PLC (SourceTimestamp); altrimenti l'ora di ricezione sul PC."""
     status = dv.StatusCode or ua.StatusCode()
     if status.is_good():
         quality = Quality.GOOD
@@ -85,7 +105,7 @@ def data_value_to_tag_value(name: str, dv: ua.DataValue) -> TagValue:
     else:
         quality = Quality.BAD
     value = dv.Value.Value if dv.Value is not None else None
-    timestamp = dv.SourceTimestamp or dv.ServerTimestamp or utc_now()
+    timestamp = (dv.SourceTimestamp or dv.ServerTimestamp or utc_now()) if source_time else utc_now()
     return TagValue(name, value, quality, timestamp, status="" if quality is Quality.GOOD else status.name)
 
 
@@ -109,6 +129,10 @@ class OpcUaTagSource(BaseTagSource):
         self._lost_reason = ""
         self._attempted = False  # True dopo il primo tentativo di connessione (riuscito o no)
         self._background: set[asyncio.Task[Any]] = set()
+        self._source_time = config.timestamps == "plc"
+        self._notified: set[ua.NodeId] = set()      # nodi che hanno già mandato la prima notifica
+        self.clock_skew_s: float | None = None      # orologio del PLC meno orologio del PC (ultima misura)
+        self._skew_warned_at = -CLOCK_SKEW_REPEAT_S
 
         for definition in registry:
             try:
@@ -311,9 +335,42 @@ class OpcUaTagSource(BaseTagSource):
     # Callback chiamate da asyncua (handler della subscription)
     def datachange_notification(self, node: Node, val: Any, data: Any) -> None:
         dv = data.monitored_item.Value
+        self._check_clock(node.nodeid, dv)
         for name in self._names_by_node.get(node.nodeid, ()):
             if name in self._subscribers:
-                self._dispatch(data_value_to_tag_value(name, dv))
+                self._dispatch(data_value_to_tag_value(name, dv, self._source_time))
+
+    def _check_clock(self, node_id: ua.NodeId, dv: ua.DataValue) -> None:
+        """Misura lo sfasamento dell'orologio del PLC. La prima notifica di un nodo porta l'ora
+        dell'ultima variazione (anche vecchia di ore): si misura solo dalle successive, che sono
+        variazioni appena avvenute."""
+        if node_id not in self._notified:
+            self._notified.add(node_id)
+            return
+        stamp = dv.SourceTimestamp
+        if stamp is None:
+            return
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        skew = (stamp - utc_now()).total_seconds()
+        self.clock_skew_s = skew
+        if abs(skew) < CLOCK_SKEW_WARN_S:
+            return
+        now = time.monotonic()
+        if now - self._skew_warned_at < CLOCK_SKEW_REPEAT_S:
+            return
+        self._skew_warned_at = now
+        if self._source_time:
+            logger.warning(
+                "{}: l'orologio del PLC è {} di {} rispetto a questo PC e timestamps è 'plc': trend e storico"
+                " risultano spostati nel tempo. Sincronizza l'orologio del PLC (NTP) o usa timestamps: pc",
+                self.name, "avanti" if skew > 0 else "indietro", format_skew(skew),
+            )
+        else:
+            logger.warning(
+                "{}: l'orologio del PLC è {} di {} rispetto a questo PC (i campioni usano l'ora del PC: trend e storico corretti)",
+                self.name, "avanti" if skew > 0 else "indietro", format_skew(skew),
+            )
 
     def status_change_notification(self, status: Any) -> None:
         logger.warning("Cambio di stato della subscription OPC UA: {}", status)
@@ -331,7 +388,7 @@ class OpcUaTagSource(BaseTagSource):
         except Exception as exc:
             logger.warning("Lettura del tag {} fallita: {}", name, _describe(exc))
             return TagValue.bad(name, _describe(exc))
-        value = data_value_to_tag_value(name, dv)
+        value = data_value_to_tag_value(name, dv, self._source_time)
         if not value.is_good:
             logger.warning("Tag {}: qualità {} ({})", name, value.quality.value, value.status)
         return value

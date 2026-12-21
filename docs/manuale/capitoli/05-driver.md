@@ -54,6 +54,13 @@ compila indirizzo, tipo e scrivibilità. Nei file CSV le virgolette si raddoppia
 **Lettura.** I tag sono letti con le *subscription* OPC UA: il PLC invia i valori solo quando
 cambiano, con l'intervallo di *Polling*.
 
+**Ora dei campioni.** Con *Ora dei campioni* `pc` (predefinita) ogni valore porta l'ora in cui
+arriva a questo PC; con `plc` porta l'ora del PLC (*SourceTimestamp*). Trend e storico confrontano
+i campioni con l'orologio del PC: con `plc` e l'orologio del PLC non sincronizzato (data mai
+impostata, ora legale, deriva) i punti finiscono fuori dal grafico e nel database con l'ora
+sbagliata. Usare `plc` solo se il PLC è sincronizzato con NTP. In ogni caso il daemon misura lo
+sfasamento dell'orologio del PLC e, se supera un minuto, lo scrive nel log.
+
 **Configurazione dell'S7-1500 in TIA Portal:**
 
 1. nelle proprietà della CPU: *OPC UA › Server › Attiva server OPC UA*;

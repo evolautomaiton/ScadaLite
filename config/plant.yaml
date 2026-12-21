@@ -27,6 +27,7 @@ opcua:
   session_timeout_s: 600     # sessione OPC UA; il server può ridurlo
   publishing_interval_ms: 500
   sampling_interval_ms: 250
+  timestamps: pc             # ora dei campioni: pc = ricezione su questo PC; plc = orologio del PLC (solo se sincronizzato)
   security:
     policy: None             # None | Basic256Sha256 | Aes128Sha256RsaOaep | Aes256Sha256RsaPss
     mode: SignAndEncrypt     # Sign | SignAndEncrypt

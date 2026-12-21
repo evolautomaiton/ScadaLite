@@ -186,7 +186,8 @@ def test_websocket_requires_csrf_and_enforces_roles(service):
                                           code=totp_code(secrets["mario"], int(time.time() // 30)))
             ws = await http.ws_connect(f"{base.replace('https', 'wss')}/ws", origin=base)
             await ws.send_json({"type": "hello", "csrf": body["csrf"]})
-            await ws.receive_json(timeout=5)
+            init = await ws.receive_json(timeout=5)
+            out["init_clock"] = (init["type"], init.get("now"), time.time())
             await ws.send_json({"type": "command", "id": 2, "action": "set", "page": "motore", "widget": "in_setpoint", "value": 1200})
             while True:
                 reply = await ws.receive_json(timeout=5)
@@ -197,6 +198,8 @@ def test_websocket_requires_csrf_and_enforces_roles(service):
         return out
 
     out = run_client(scenario)
+    kind, server_now, local_now = out["init_clock"]
+    assert kind == "init" and abs(server_now - local_now) < 5   # ora del server per i trend del browser
     assert out["bad_csrf"] in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED)
     assert out["init"] == ("init", "visualizzatore", 4)
     assert not out["viewer_cmd"]["ok"] and "solo visualizzare" in out["viewer_cmd"]["error"]

@@ -214,6 +214,28 @@ collegato a un tag, `{value}` e `{unit}` nel testo mostrano il valore e l'unità
 
 {{proprieta:text}}
 
+### Data e ora
+
+![Data e ora: data e ora, data estesa, ora grande](img/data_ora.png)
+
+Mostra data e ora del PC dell'impianto, aggiornate ogni secondo, con lo stesso stile del
+[Testo](#testo). Il *Formato* è un testo con i segnaposto:
+
+| Segnaposto | Esempio | Segnaposto | Esempio |
+|---|---|---|---|
+| `{date}` | 21/12/2026 | `{time}` | 14:05:09 |
+| `{hm}` | 14:05 | `{weekday}` | lunedì |
+| `{day}` | 21 | `{month}` | 12 |
+| `{month_name}` | dicembre | `{year}` | 2026 |
+| `{hour}` | 14 | `{minute}` | 05 |
+| `{second}` | 09 | `{week}` | 52 (settimana ISO) |
+
+Per esempio `{weekday} {day} {month_name} {year}` mostra «lunedì 21 dicembre 2026», `Turno del
+{date}` un testo con la data. Nell'accesso remoto l'oggetto mostra l'ora del PC dell'impianto
+anche se il telefono o il PC remoto hanno l'orologio diverso.
+
+{{proprieta:clock}}
+
 ### Immagine
 
 ![Immagine SVG usata come sinottico, con un testo sopra](img/immagine.png){.piccolo}
@@ -259,7 +281,9 @@ interrompono quando la qualità non è GOOD; i tag Bool sono disegnati a gradino
 
 All'apertura il trend mostra i valori ricevuti dall'avvio dell'HMI e chiede al database i dati più
 vecchi; sono disponibili solo i tag registrati. Senza database il trend mostra «storico non
-disponibile» e continua in tempo reale.
+disponibile» e continua in tempo reale. Se nell'intervallo non c'è nessun valore il grafico lo
+scrive al centro. I tempi sono quelli del PC dell'impianto, anche nell'accesso remoto: un telefono
+con l'ora diversa vede comunque i punti al posto giusto.
 
 {{proprieta:trend}}
 

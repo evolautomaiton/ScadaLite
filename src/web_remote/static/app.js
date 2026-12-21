@@ -17,7 +17,7 @@
   const state = {
     csrf: "", user: "", role: "", ws: null, project: null, pages: {}, tags: {}, macros: {}, recipes: {},
     values: {}, alarms: [], page: "", views: [], popups: {}, runs: new Set(), pending: {}, quiet: new Set(), nextId: 1,
-    lastActivity: 0, activitySent: 0, retry: 0, closedByServer: false, blinkOn: true,
+    lastActivity: 0, activitySent: 0, retry: 0, closedByServer: false, blinkOn: true, clockOffset: 0,
   };
 
   // ---- utilità ----------------------------------------------------------------------------------
@@ -245,7 +245,12 @@
     });
   }
 
+  // ora del server dell'impianto: i campioni portano la sua ora, quindi il trend la usa come «adesso»
+  // anche se l'orologio del telefono o del PC remoto è diverso
+  function serverNow() { return Date.now() / 1000 + state.clockOffset; }
+
   function handle(msg) {
+    if (typeof msg.now === "number") state.clockOffset = msg.now - Date.now() / 1000;
     switch (msg.type) {
       case "init":
         state.retry = 0;
@@ -1821,17 +1826,7 @@
     },
 
     text(view) {
-      const s = view.spec, box = el("div", "w-text", view.node), span = el("span", "", box);
-      if (prop(s, "font_family")) span.style.fontFamily = prop(s, "font_family");
-      span.style.fontSize = Math.max(4, prop(s, "font_size", 14)) + "px";
-      span.style.fontWeight = prop(s, "bold", false) ? "bold" : "normal";
-      span.style.fontStyle = prop(s, "italic", false) ? "italic" : "normal";
-      span.style.textDecoration = prop(s, "underline", false) ? "underline" : "none";
-      span.style.textAlign = prop(s, "align", "left");
-      span.style.whiteSpace = prop(s, "wrap", true) ? "pre-wrap" : "pre";
-      box.style.alignItems = { top: "flex-start", middle: "center", bottom: "flex-end" }[prop(s, "valign", "middle")] || "center";
-      if (prop(s, "background")) box.style.background = prop(s, "background");
-      if (prop(s, "border_color")) box.style.border = "1px solid " + prop(s, "border_color");
+      const s = view.spec, span = textBox(view, "left");
       view.draw = () => {
         let text = String(prop(s, "text", ""));
         if (text.includes("{")) {
@@ -2058,7 +2053,7 @@
       };
       load();
       view.draw = () => {
-        const now = Date.now() / 1000;
+        const now = serverNow();
         for (const se of series) {
           const v = tagValue(se.tag);
           const n = v && v[1] ? num(v[0]) : null;
@@ -2118,6 +2113,10 @@
           ctx.stroke();
         }
         ctx.restore();
+        if (!series.some((se) => data[se.tag].length)) {
+          ctx.fillStyle = MUTED; ctx.textAlign = "center";
+          ctx.fillText(series.length ? "Nessun dato nell'intervallo: in attesa dei valori" : "Nessuna serie", (left + right) / 2, (top + bottom) / 2);
+        }
         if (legendH) {
           ctx.textAlign = "left";
           let lx = left;
@@ -2136,8 +2135,60 @@
       view.destroy = () => { clearInterval(timer); destroy(); };
     },
 
+    clock(view) {
+      const s = view.spec, span = textBox(view, "center");
+      const pattern = String(prop(s, "text", "{date} {time}"));
+      view.draw = () => {
+        span.textContent = formatClock(pattern, new Date(serverNow() * 1000));
+        span.style.color = prop(s, "color", TEXT);
+      };
+      // al cambio del secondo, sull'orologio del server
+      let timer = null;
+      const tick = () => { view.update(); timer = setTimeout(tick, 1005 - Math.floor((serverNow() * 1000) % 1000)); };
+      tick();
+      const destroy = view.destroy;
+      view.destroy = () => { clearTimeout(timer); destroy(); };
+    },
+
     rect: shape, ellipse: shape, polygon: shape, line: shape,
   };
+
+  // riquadro di testo con lo stile dell'oggetto Testo (anche per Data e ora)
+  function textBox(view, align) {
+    const s = view.spec, box = el("div", "w-text", view.node), span = el("span", "", box);
+    if (prop(s, "font_family")) span.style.fontFamily = prop(s, "font_family");
+    span.style.fontSize = Math.max(4, prop(s, "font_size", 14)) + "px";
+    span.style.fontWeight = prop(s, "bold", false) ? "bold" : "normal";
+    span.style.fontStyle = prop(s, "italic", false) ? "italic" : "normal";
+    span.style.textDecoration = prop(s, "underline", false) ? "underline" : "none";
+    span.style.textAlign = prop(s, "align", align);
+    span.style.whiteSpace = prop(s, "wrap", true) ? "pre-wrap" : "pre";
+    box.style.alignItems = { top: "flex-start", middle: "center", bottom: "flex-end" }[prop(s, "valign", "middle")] || "center";
+    if (prop(s, "background")) box.style.background = prop(s, "background");
+    if (prop(s, "border_color")) box.style.border = "1px solid " + prop(s, "border_color");
+    return span;
+  }
+
+  // stessi segnaposto di hmi/widgets/clock.py; ora del server mostrata nel fuso del browser
+  const WEEKDAYS = ["domenica", "lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato"];
+  const MONTHS = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
+  function isoWeek(d) {
+    const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const day = t.getUTCDay() || 7;
+    t.setUTCDate(t.getUTCDate() + 4 - day);
+    return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 86400000 + 1) / 7);
+  }
+  function formatClock(pattern, d) {
+    const p2 = (n) => String(n).padStart(2, "0");
+    const v = {
+      date: `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}`,
+      time: `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`,
+      hm: `${p2(d.getHours())}:${p2(d.getMinutes())}`,
+      weekday: WEEKDAYS[d.getDay()], day: p2(d.getDate()), month: p2(d.getMonth() + 1), month_name: MONTHS[d.getMonth()],
+      year: String(d.getFullYear()), hour: p2(d.getHours()), minute: p2(d.getMinutes()), second: p2(d.getSeconds()), week: String(isoWeek(d)),
+    };
+    return pattern.replace(/\{(date|time|hm|weekday|day|month_name|month|year|hour|minute|second|week)\}/g, (_, k) => v[k]);
+  }
 
   function needle(ctx, cx, cy, a, length, width, color) {
     const rad = (a * Math.PI) / 180;

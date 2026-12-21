@@ -5,6 +5,7 @@ from .ais_targets import AisTargetsWidget
 from .bar_gauge import BarGaugeWidget
 from .button import ButtonWidget
 from .camera import CameraWidget
+from .clock import ClockWidget
 from .gauge import GaugeWidget
 from .image import ImageWidget
 from .led import LedWidget
@@ -33,6 +34,7 @@ __all__ = [
     "SliderWidget",
     "ButtonWidget",
     "CameraWidget",
+    "ClockWidget",
     "GaugeWidget",
     "HmiWidget",
     "ImageWidget",
