@@ -13,7 +13,7 @@ authors = [{ name = "Frederic Alfano", email = "evolautomatio@libero.it" }]
 classifiers = ["Private :: Do Not Upload"]   # pip/twine rifiutano la pubblicazione su PyPI
 requires-python = ">=3.11"
 dependencies = [
-    "asyncua>=2.0",
+    "asyncua>=2.0,<3",    # la 3.x cambia le API: il client OPC UA non funziona
     "pycomm3>=1.2",       # driver Rockwell EtherNet/IP
     "pyserial>=3.5",      # Modbus RTU su seriale
     "python-can>=4.3",    # driver CAN / CANopen
